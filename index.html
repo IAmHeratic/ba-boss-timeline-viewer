@@ -41,6 +41,7 @@ body.side #sbhandle{display:block;grid-column:2;grid-row:1 / span 2;cursor:col-r
 body.side #sbhandle:hover,body.side #sbhandle.drag{opacity:1;background:var(--accent)}
 body.side .rotbar{top:0}
 }   /* end of the wide-window block: everything below applies at any width */
+#rot{width:100%}   /* always as wide as the box: with width:auto the table is only as wide as its widest row, and the "Cards after" line (one cell across the table, its note unwrapped) made the whole table jump between the width of the columns and the full width as the latest cast changed */
 #rot th.colh{cursor:grab;user-select:none}
 #rot select[data-w],#rot select[data-tg],#rot select[data-hit]{width:100%;min-width:96px;max-width:210px;box-sizing:border-box}   /* the student and target boxes shrink too, long names are cut off instead of forcing a scrollbar */
 #rot input[data-g]{width:100% !important;min-width:80px;max-width:200px;box-sizing:border-box}   /* the Note box gives way before the table needs a sideways scrollbar */
@@ -240,7 +241,7 @@ td input[type=text]{width:92px}
 #rot tr[data-row],#rot tr[data-cr]{cursor:pointer}
 #rot tr.hascards td{padding-bottom:1px}
 #rot tr.cardsrow td{padding:2px 8px 8px 30px;background:#212d40;border-bottom:1px solid var(--line)}
-#rot tr.cardsrow small.cl{color:var(--dim);margin-right:8px}#rot tr.cardsrow small.cn{color:var(--dim);margin-left:10px}#rot tr.cardsrow small.cn.warn{color:var(--warn)}
+#rot tr.cardsrow small.cl{color:var(--dim);margin-right:8px}#rot tr.cardsrow small.cn{color:var(--dim);margin-left:10px}#rot tr.cardsrow small.cn.warn{color:var(--warn)}#rot tr.cardsrow small.cg{color:#8fd3ff;margin-left:10px}
 #rot tr.hl td{background:#2f5a9a}
 #rot tr.hl td:first-child{box-shadow:inset 4px 0 0 #ffd54a}
 .addbar{margin-bottom:8px;gap:6px;align-items:center}
@@ -577,17 +578,27 @@ function whoOptions(t, c){
 //   Hina (Dress): the stance cast and the First and Second Note come back at once (the card shows x3, x2, x1 notes left); The Final Song (form 2) goes to the back (Gregorius).
 const INPLACE = {10111: [null], 10134: [1], 10086: [null, 0, 1]};
 // Redraw students nobody has recorded yet (their redraw depends on a gauge or a stance the tool does not follow): their casts get a warning line under the cards and the cards after them may be wrong.
-// Toki, Hanako (Swimsuit), Hiyori (Swimsuit), Mika (Swimsuit), Shun (Swimsuit), Ibuki (Swimsuit). A test checks COPYERS + INPLACE + REDRAWERS against every skill text that says "redraw".
-const REDRAWERS = new Set([10062, 10074, 10102, 10122, 10143, 20060]);
+// Toki, Hiyori (Swimsuit), Mika (Swimsuit), Shun (Swimsuit), Ibuki (Swimsuit). A test checks COPYERS + INPLACE + GAUGE + REDRAWERS against every skill text that says "redraw".
+const REDRAWERS = new Set([10062, 10102, 10122, 10143, 20060]);
+// Hanako (Swimsuit), SchaleDB's skill texts: "Filling Up" charges her water gauge by 40% whenever an ally other than her uses an EX skill (it holds 2 full charges, 200%); her EX "Wet All Over",
+// with at least one full charge in the gauge, consumes it and "immediately redraws the EX Skill", so with a full gauge she can be cast again and again. gain/cap/use are percents of the gauge.
+// Taken from the text, not checked in a recording yet. Assumed: the gauge starts empty, Rio's EX and the copies she hands out count as an ally's EX, her own copy neither charges nor uses the gauge.
+const GAUGE = {10074: {gain: 40, cap: 200, use: 100}};
 // The hand and queue at the start of the battle, from the five starting skills set in the Team tab (the sixth student follows them); null until they are all set.
 function startCards(t){
   const ids = [...new Set((t.startOrder || []).filter(id => id && t.roster.includes(id)))], need = Math.min(5, t.roster.length);
   if(need < 1 || ids.length < need) return null;
   const order = ids.concat(t.roster.filter(id => !ids.includes(id)));
-  return {hand: order.slice(0, 3).map(id => ({id, copy: 0})), queue: order.slice(3)};
+  return {hand: order.slice(0, 3).map(id => ({id, copy: 0})), queue: order.slice(3), gauge: Object.fromEntries(t.roster.filter(id => GAUGE[id]).map(id => [id, 0]))};
 }
-// Play cast c on st = {hand: [{id, copy}], queue: [ids]} (changed in place). copy: 0 for a real card, the copied student's id (-1 = none picked) for Rio's copy. Returns what happened.
-function cardStep(st, c, asCopy, form){   // form: which EX the cast is (formIdx), for the students whose first casts come straight back
+// Play cast c on st = {hand: [{id, copy}], queue: [ids], gauge: {id: percent}} (changed in place). copy: 0 for a real card, the copied student's id (-1 = none picked) for Rio's copy. Returns what happened.
+// A cast that can be played (not 'missing') charges the water gauge of every gauge student in the team except the caster: Rio's EX and the copies she hands out count as an ally's EX too.
+function cardStep(st, c, asCopy, form){
+  const g = st.gauge, r = cardStep1(st, c, asCopy, form);
+  if(g && r.mode !== 'missing') Object.keys(g).forEach(id => { if(+id !== c.who) g[id] = Math.min(GAUGE[id].cap, g[id] + GAUGE[id].gain); });
+  return r;
+}
+function cardStep1(st, c, asCopy, form){   // form: which EX the cast is (formIdx), for the students whose first casts come straight back
   const hand = st.hand, q = st.queue, me = c.who;
   hand.forEach(s => delete s.again);
   const real = hand.findIndex(s => s.id === me && !s.copy);
@@ -598,15 +609,17 @@ function cardStep(st, c, asCopy, form){   // form: which EX the cast is (formIdx
   else { const i = q.indexOf(me); if(i >= 0){ q.splice(i, 1); q.push(me); } return {mode: 'missing', slot: -1, want: 'real', copyInHand: cp >= 0}; }   // not in hand here: the plan cannot be played; the hand stays as it is
   if(mode === 'real' && COPYERS.has(me)){ hand[k] = {id: me, copy: c.target || -1}; return {mode, slot: k, made: true, target: c.target || 0}; }
   if(mode === 'real' && INPLACE[me] && INPLACE[me].includes(form === undefined ? null : form)){ hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true}; }   // redrawn at once: same slot, the queue does not move
+  const G = mode === 'real' ? GAUGE[me] : null, had = G && st.gauge ? st.gauge[me] || 0 : null;   // a gauge student's own (real) card: a full charge in the gauge is used up and the card comes straight back
+  if(had !== null && had >= G.use){ st.gauge[me] = had - G.use; hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true, gaugeUse: {had, left: had - G.use, used: true}}; }
   const back = hand[k].id; q.push(back); hand[k] = {id: q.shift(), copy: 0};   // (pushing first only matters when nothing is waiting: the card then comes straight back)
-  return {mode, slot: k, made: false, back};   // back: whose card went to the back of the queue (Rio's, when a copy was used)
+  return {mode, slot: k, made: false, back, ...(had !== null ? {gaugeUse: {had, left: had, used: false}} : {})};   // back: whose card went to the back of the queue (Rio's, when a copy was used)
 }
 // The hand and queue after every cast, in the order of the table. null when the starting skills are not all set.
 function cardStrips(t){
   const s0 = startCards(t); if(!s0) return null;
-  const st = {hand: s0.hand.map(s => ({...s})), queue: s0.queue.slice()}, casts = new Map();
+  const st = {hand: s0.hand.map(s => ({...s})), queue: s0.queue.slice(), gauge: {...s0.gauge}}, casts = new Map();
   [...t.casts.keys()].sort((a, b) => t.casts[b].t - t.casts[a].t).forEach(i => { const c = t.casts[i], r = cardStep(st, c, isCopy(c), INPLACE[c.who] ? formIdx(t, c) : undefined);
-    casts.set(c, {...r, who: c.who, hand: st.hand.map(s => ({...s})), queue: st.queue.slice(), redraws: REDRAWERS.has(c.who)}); });
+    casts.set(c, {...r, who: c.who, hand: st.hand.map(s => ({...s})), queue: st.queue.slice(), gauge: {...st.gauge}, redraws: REDRAWERS.has(c.who)}); });
   return {start: s0, casts};
 }
 // Which casts get a cards row: every one, or (latestOnly) just the last one in the table, the latest in the battle, which is the one you build the next cast from.
@@ -629,6 +642,8 @@ function cardsNote(r){
   if(r.mode === 'missing') return [true, r.want === 'copy' ? `No copy of ${who}'s card is in the hand here (Rio has not copied it, or the copy is used up), so this cast cannot be played as planned. The hand is shown as it was before it.`
     : r.copyInHand ? `${who}'s own card is not in the hand here, only Rio's copy of it: pick "${who} (Copy)" in the Student box if that is the cast you mean.`
     : `${who}'s card is not in the hand here (it is still waiting in the queue), so this cast cannot be played as planned. The hand is shown as it was before it.`];
+  if(r.gaugeUse) return [false, r.gaugeUse.used ? `${who}'s water gauge held ${r.gaugeUse.had}%: one full charge is used (${r.gaugeUse.left}% left), so her EX is redrawn at once and comes straight back into the same slot.`
+    : `${who}'s water gauge is at ${r.gaugeUse.had}%, under one full charge: no redraw, her card goes to the back of the queue like any other.`];
   if(r.redraws) return [true, `${who}'s EX can redraw the card at once, depending on a gauge or stance the tool does not follow (not checked in a recording yet): the cards after this one may be wrong.`];
   if(r.made) return [false, `${who}'s card turns into a copy of ${r.target > 0 ? nm(r.target) + "'s EX" : 'the target\'s EX (pick a target)'}; nothing is drawn.`];
   if(r.again) return [false, `${who}'s card is redrawn at once: it comes straight back into the same slot.`];
@@ -637,8 +652,8 @@ function cardsNote(r){
 }
 // The row under a cast in the Rotation table.
 function cardsRowHtml(r, span, hl, i){
-  const note = cardsNote(r);
-  return `<tr class="cardsrow${hl ? ' hl' : ''}" data-cr="${i}"><td colspan="${span}"><small class="cl">Cards after:</small>${cardsHtml(r, r)}${note ? `<small class="cn${note[0] ? ' warn' : ''}">${note[1]}</small>` : ''}</td></tr>`;
+  const note = cardsNote(r), gauge = Object.keys(r.gauge || {}).map(id => `<small class="cg" title="Filling Up: +${GAUGE[id].gain}% each time an ally other than ${sname(+id)} uses an EX skill, up to ${GAUGE[id].cap}%. Her EX with at least ${GAUGE[id].use}% in the gauge uses one full charge and is redrawn at once (from SchaleDB's skill text; the tool assumes the gauge starts empty).">${sname(+id)}'s water gauge ${r.gauge[id]}%</small>`).join('');
+  return `<tr class="cardsrow${hl ? ' hl' : ''}" data-cr="${i}"><td colspan="${span}"><small class="cl">Cards after:</small>${cardsHtml(r, r)}${gauge}${note ?`<small class="cn${note[0] ? ' warn' : ''}">${note[1]}</small>` : ''}</td></tr>`;
 }
 // Cost over time: regen (per team), spends per cast, capped at 10. Cost Overload (Nagisa Swimsuit's buff) lets the target
 // spend up to 5 more than it has, which leaves the total negative (seen in the video: 1 -> -5 for a 6-cost Mika cast).

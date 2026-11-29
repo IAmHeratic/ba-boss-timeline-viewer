@@ -420,7 +420,32 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
   // popups: a skill text with double quotes (Neru's "This'll Hurt, Y'know") cut a popup short when it was put into the data-tip attribute unescaped; every data-tip built from a value must escape quotes
   { const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8'), bare = [...html.matchAll(/data-tip="\$\{([^}]*)\}/g)].map(m => m[1]).filter(x => !/replace\(\/"\/g|esc\(/.test(x));
     eq('every data-tip in index.html escapes double quotes', bare, []); }
-  eq('every student whose skill text redraws the EX card is either recorded or marked', [...E.COPYERS].length + Object.keys(E.INPLACE).length + [...E.REDRAWERS].length, 10); }
+  eq('every student whose skill text redraws the EX card is either recorded or marked', [...E.COPYERS].length + Object.keys(E.INPLACE).length + Object.keys(E.GAUGE).length + [...E.REDRAWERS].length, 10); }
+
+// Hanako (Swimsuit)'s water gauge: "Filling Up" charges it 40% per EX an ally uses (up to 200%); her EX with a full charge uses it up and is redrawn at once
+{ const HS = 'Hanako (Swimsuit)', th = team([HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki', 'Rio']); th.startOrder = [HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki'].map(id);
+  const c = [['Seia', 200], ['Mika', 195], ['Aru (Dress)', 190], [HS, 185], [HS, 180]].map(([n, x]) => cast(th, n, x)), cs = E.cardStrips(th), R = x => cs.casts.get(x), nm = h => h.map(s => D[s.id].name), qn = x => R(x).queue.map(i => D[i].name), g = x => R(x).gauge[id(HS)];
+  eq('the water gauge is empty at the start', cs.start.gauge[id(HS)], 0);
+  eq('each EX of another ally charges it by 40%: 40, 80, 120', c.slice(0, 3).map(g), [40, 80, 120]);
+  eq('Hanako with 120%: one charge is used (20% left) and her card stays in its slot, the queue does not move', [nm(R(c[3]).hand), qn(c[3]), g(c[3]), R(c[3]).again, R(c[3]).slot, R(c[3]).gaugeUse], [[HS, 'Rio', 'Kisaki'], ['Seia', 'Mika', 'Aru (Dress)'], 20, true, 0, { had: 120, left: 20, used: true }]);
+  eq('Hanako again with 20%: no redraw, her card goes to the back and Seia takes the slot; her own cast does not charge her', [nm(R(c[4]).hand), qn(c[4]), g(c[4]), !!R(c[4]).again], [['Seia', 'Rio', 'Kisaki'], ['Mika', 'Aru (Dress)', HS], 20, false]);
+  eq('her casts are not marked as unchecked redraws any more (Toki still is)', [R(c[3]).redraws, E.REDRAWERS.has(id('Toki'))], [false, true]);
+  eq('the note under the cast says what the gauge did', [E.cardsNote(R(c[3]))[0], /held 120%.*20% left.*redrawn at once/.test(E.cardsNote(R(c[3]))[1]), /at 20%, under one full charge/.test(E.cardsNote(R(c[4]))[1]), E.cardsNote(R(c[0]))], [false, true, true, null]);
+  { const row = E.cardsRowHtml(R(c[3]), 7, false, 3); eq('the row under a cast shows the gauge', [/class="cg"/.test(row), />[^<]*Hanako[^<]*'s water gauge 20%</.test(row)], [true, true]);
+    const t0 = team(['Seia', 'Mika', 'Aru (Dress)', 'Kisaki', 'Rio', 'Himari']); t0.startOrder = ['Seia', 'Mika', 'Aru (Dress)', 'Kisaki', 'Rio'].map(id); const c0 = cast(t0, 'Seia', 200), s0 = E.cardStrips(t0);
+    eq('a team without Hanako has no gauge anywhere', [JSON.stringify(s0.start.gauge), JSON.stringify(s0.casts.get(c0).gauge), /class="cg"/.test(E.cardsRowHtml(s0.casts.get(c0), 7, false, 0))], ['{}', '{}', false]); }
+  // cardStep on its own: the cap, two charges in a row, a cast that cannot be played, Rio's EX and her copies
+  const mk = (hand, queue, gauge) => ({ hand: hand.map(n => ({ id: id(n), copy: 0 })), queue: queue.map(id), gauge: { [id(HS)]: gauge } }), G = s => s.gauge[id(HS)], hn = s => nm(s.hand);
+  { const s = mk([HS, 'Seia', 'Mika'], ['Aru (Dress)', 'Kisaki', 'Rio'], 180); E.cardStep(s, { who: id('Seia') }, false); const cap = G(s);
+    const r1 = E.cardStep(s, { who: id(HS) }, false), g1 = G(s), r2 = E.cardStep(s, { who: id(HS) }, false), g2 = G(s), r3 = E.cardStep(s, { who: id(HS) }, false);
+    eq('the gauge holds 200% at most (180 + 40 stays 200)', cap, 200);
+    eq('two full charges: two redraws in a row (gauge 100, then 0), the third cast goes to the back', [r1.again, g1, r2.again, g2, !!r3.again, G(s), hn(s), s.queue.map(i => D[i].name)], [true, 100, true, 0, false, 0, ['Kisaki', 'Aru (Dress)', 'Mika'], ['Rio', 'Seia', HS]]);
+    const r4 = E.cardStep(s, { who: id('Rio') }, false); eq('a cast whose card is not in the hand cannot be played and charges nothing', [r4.mode, G(s)], ['missing', 0]); }
+  { const s = mk([HS, 'Rio', 'Seia'], ['Mika', 'Aru (Dress)', 'Kisaki'], 0);
+    E.cardStep(s, { who: id('Rio'), target: id('Seia') }, false); const afterRio = G(s); E.cardStep(s, { who: id('Seia') }, true); eq('Rio\'s EX and the copy she hands out each count as an ally\'s EX: 40, then 80', [afterRio, G(s)], [40, 80]); }
+  { const s = mk([HS, 'Rio', 'Seia'], ['Mika', 'Aru (Dress)', 'Kisaki'], 120);
+    E.cardStep(s, { who: id('Rio'), target: id(HS) }, false); const r = E.cardStep(s, { who: id(HS) }, true);
+    eq('Rio\'s copy of Hanako\'s EX: not redrawn, no charge used, no charge added; Rio\'s card goes to the back', [r.mode, !!r.again, G(s), r.back, s.queue.map(i => D[i].name).pop()], ['copy', false, 160, id('Rio'), 'Rio']); } }
 
 // Rio's copy as a choice in the Student box ("Mika (Copy)", c.copy = true): cost, form, busy rule, options
 { const names = ['Seia', 'Mika', 'Kotama (Camp)', 'Aru (Dress)', 'Rio', 'Kisaki'], tc = team(names), m = cast(tc, 'Mika', 200), mc = cast(tc, 'Mika', 190), r = cast(tc, 'Rio', 195); r.target = id('Mika'); mc.copy = true;
