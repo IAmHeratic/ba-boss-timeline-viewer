@@ -239,6 +239,43 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
   const noHit = () => { const keep = a1.hit; delete a1.hit; const v = cost(t, 160); a1.hit = keep; return v; };
   eq('the team gets 0.6 cost per student at the moment it is destroyed (3 students: 1.8)', near(cost(t, 160) - noHit(), 1.8), true); }
 
+// A cast can hit a lantern that appears while the cast is still playing (found in a saved Yesod rotation: Hanako (Swimsuit) pressed at 4:20.10, Blue L1 appears at 4:19.87, and the kill was not counted)
+{ const y = E.BOSSES.find(b => b.path === 'yesod'); t = team(['Mika', 'Aru', 'Kokona']); t.boss = { raid: y.id, diff: y.diffs[y.diffs.length - 1].k, terrain: y.terrains[0] };
+  t.events = [{ id: 'l', type: 'entity', ent: 'Blue Lantern', t: 175, label: 'Blue L1' }]; const anim = E.animDur(t, { who: id('Aru') });
+  const a1 = cast(t, 'Aru', 175.3); a1.hit = 'l'; E.winCache.ok = false;
+  eq('Aru presses 0.3 s before the lantern appears (her EX is still playing): the kill counts, the effects land when it appears', E.entKills(t, t.casts).map(k => [D[k.c.who].name, k.at]), [['Aru', 174.99]]);
+  eq('no warning on a cast that counts', E.aimNote(t, a1), '');
+  const a2 = cast(t, 'Aru', 150); eq('and her next EX is the halved one (4 -> 2), the cast itself paid full', [E.spendOf(t, a1), E.spendOf(t, a2)], [4, 2]);
+  eq('the animation is long enough for that test to mean something', anim > 0.3, true);
+  a1.t = 175 + anim + 1; E.winCache.ok = false;
+  eq('a press further ahead than its animation is long does not count', E.entKills(t, t.casts), []);
+  eq('and the Hit box says why', /^Not counted: this cast comes [\d.]+ s before Blue L1 appears \(at 2:55.000\)/.test(E.aimNote(t, a1)), true);
+  a1.t = 168; t.events[0].dur = 10; E.winCache.ok = false; eq('a cast while it is there counts', [E.entKills(t, t.casts).length, E.aimNote(t, a1)], [1, '']);
+  a1.t = 168; E.winCache.ok = false;
+  eq('with a leaves-at typed (2:45.0) the effects land then, not at the cast (2:48.0)', E.entKills(t, t.casts).map(k => k.at), [165]);
+  { const spent = (T) => E.spendOf(t, { who: id('Aru'), t: T }), noHitCost = () => { const keep = a1.hit; delete a1.hit; E.winCache.ok = false; const v = E.costAt(t, -1, 160, E.castsExcept(t, -1)); a1.hit = keep; E.winCache.ok = false; return v; };
+    const before = E.costAt(t, -1, 166, E.castsExcept(t, -1)), plain = (() => { const keep = a1.hit; delete a1.hit; E.winCache.ok = false; const v = E.costAt(t, -1, 166, E.castsExcept(t, -1)); a1.hit = keep; E.winCache.ok = false; return v; })();
+    eq('before the leaves-at nothing has been gained yet (cost at 2:46 is the same with and without the kill)', Math.abs(before - plain) < 1e-9, true);
+    eq('after it the team has the 3 x 0.6 cost (cost at 2:40: 1.8 more than without the kill)', Math.abs((E.costAt(t, -1, 160, E.castsExcept(t, -1)) - noHitCost()) - 1.8) < 1e-9, true); }
+  a1.t = 160; E.winCache.ok = false; eq('a cast after the leaves-at you typed (2:45.0) does not count and the Hit box says so', [E.entKills(t, t.casts).length, E.aimNote(t, a1)], [0, 'Not counted: this cast comes after Blue L1 left the field (at 2:45.000).']); }
+
+// Area buffs and healers have nobody to pick: no ally Target box (it would ask for something the skill does not use); a skill that says one ally still gets it
+{ const tg = n => E.targetsAlly(id(n));
+  eq('area / summon / vehicle EX skills have no ally target (Reisa (Magical), Kotama, Ibuki, Erina, Tsubaki, Himari (Armed), Sena)', ['Reisa (Magical)', 'Kotama', 'Ibuki', 'Erina', 'Tsubaki (Guide)', 'Himari (Armed)', 'Sena'].map(tg), [false, false, false, false, false, false, false]);
+  eq('single-ally EX skills still have one (Seia (Swimsuit), Rio, Ui)', ['Seia (Swimsuit)', 'Rio', 'Ui'].map(tg), [true, true, true]);
+  eq('every EX text that says one ally keeps its target box', Object.keys(D).filter(k => /one ally|an ally|target ally|designated ally/i.test(D[k].desc) && !E.targetsAlly(+k)).map(k => D[k].name), []);
+  eq('nobody is both an ally-target and an enemy-aimed student, and the area buffers are not enemy-aimed either', [Object.keys(D).filter(k => E.targetsAlly(+k) && E.aimsAtEnemy(+k)).length, E.aimsAtEnemy(id('Kotama')), E.aimsAtEnemy(id('Himari (Armed)'))], [0, false, false]);
+  eq('a healer with an area heal can still aim at a relic on the field (the Hit box)', E.healsRelic(id('Himari (Armed)')), true);
+  eq('the buff wording: area buffs apply to the allies in range, a picked one to the targeted ally', [E.whoText('AllyMain', id('Kotama')), E.whoText('AllyMain', id('Seia (Swimsuit)')), E.whoText('AllyMain')], ['applied to the allies in range', 'applied to the targeted ally', 'applied to the targeted ally']); }
+
+// Alternate EX skills decide for themselves whether they aim at an enemy (Mika (Swimsuit)'s main EX aims at nothing, her Night's Falling Star deals damage to one enemy): the Target box and the lantern kill follow the form
+{ const y = E.BOSSES.find(b => b.path === 'yesod'); t = team(['Mika (Swimsuit)', 'Aru', 'Kokona']); t.boss = { raid: y.id, diff: y.diffs[y.diffs.length - 1].k, terrain: y.terrains[0] };
+  t.events = [{ id: 'l', type: 'entity', ent: 'Blue Lantern', t: 175, label: 'Blue L1' }]; const m = cast(t, 'Mika (Swimsuit)', 170); m.hit = 'l'; E.winCache.ok = false;
+  const star = D[id('Mika (Swimsuit)')].forms.findIndex(f => /Night/.test(f.name)), silent = D[id('Mika (Swimsuit)')].forms.findIndex(f => /Silent/.test(f.name));
+  m.form = star; eq('the star skill (Night Falling Star) aims at an enemy: the Target box lists the lantern and the cast can destroy it', [E.aimsAtEnemyCast(t, m), E.aimableEnts(t, m.who, m).length, E.entKills(t, t.casts).map(k => D[k.c.who].name)], [true, 1, ['Mika (Swimsuit)']]);
+  m.form = silent; E.winCache.ok = false; eq('Silent Resolve does not: no Target box, no kill', [E.aimsAtEnemyCast(t, m), E.aimableEnts(t, m.who, m).length, E.entKills(t, t.casts).length], [false, 0, 0]);
+  eq('students whose main EX decides are unchanged (Aru aims at enemies, Seia (Swimsuit) and Rio at allies)', ['Aru', 'Seia (Swimsuit)', 'Rio'].map(n => E.aimsAtEnemyCast(t, { who: id(n), t: 100 })), [true, false, false]); }
+
 // Who can aim at what: an ally-aimed EX never takes an entity, an enemy-aimed one does not take an ally
 { const side = n => { const i = id(n); return [E.targetsAlly(i), E.aimsAtEnemy(i)]; };
   eq('Seia (Swimsuit) aims at allies only', side('Seia (Swimsuit)'), [true, false]);

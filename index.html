@@ -367,8 +367,13 @@ const UELEVELS = [0, 30, 40, 50, 60];
 const FIELD_SPECIALS = new Set([20054, 20051]);
 const allyTargetable = id => SCHALE[id].squad === 'Main' || FIELD_SPECIALS.has(id);
 const healsRelic = id => !!SCHALE[id].exHeal;   // her EX heals someone, so it can be aimed at a relic that is healed
-const aimsAtEnemy = id => SCHALE[id].exTarget === 'enemy' && !targetsAlly(id);   // a student aims her EX at an ally or at an enemy, not both
-const targetsAlly = id => SCHALE[id].buffs.some(b => b.target === 'AllyMain') || /one ally|an ally|target ally|designated ally/i.test(SCHALE[id].desc);
+const ONE_ALLY = /one ally|an ally|target ally|designated ally/i;
+// "AllyMain" in the data means the ally Strikers, one chosen ally or all of them. An EX whose text buffs everyone in an area (or the nearest allies, or deploys / summons something) has nobody to pick, so it gets no
+// ally Target box: only a text that says one ally, or a buff on AllyMain with none of that area wording, does. (Healers can still aim at a relic on the field: that is the Hit box.)
+const AOE_TXT = /all allies|allies in a|allies' |ally in a|nearest allies|up to \d+ (other )?allies|allies (within|around)|circular (area|zone)|summon|deploys|appears on the field|transforms/i;
+const buffsAllies = id => SCHALE[id].buffs.some(b => b.target === 'AllyMain') || ONE_ALLY.test(SCHALE[id].desc);   // the EX does something for allies, picked or not
+const aimsAtEnemy = id => SCHALE[id].exTarget === 'enemy' && !buffsAllies(id);   // a student aims her EX at an ally or at an enemy, not both
+const targetsAlly = id => ONE_ALLY.test(SCHALE[id].desc) || (SCHALE[id].buffs.some(b => b.target === 'AllyMain') && !AOE_TXT.test(SCHALE[id].desc));
 // The old 'carry' star is gone: a team that had one gets it written into the casts that needed a target.
 function dropCarry(t){
   if(t.carry){ t.casts.forEach(c => { if(c.target == null && !c.hit && c.who !== t.carry && targetsAlly(c.who)) c.target = t.carry; }); }
@@ -458,7 +463,7 @@ function buffLabel(stat, target, values){
   const who = target==='Enemy' ? 'Enemy ' : target==='Self' ? 'Self ' : '';
   return who + (STATNAME[stat]||stat) + ' ' + dir;
 }
-const whoText = t => t==='Enemy' ? 'applied to the enemy' : t==='Self' ? 'applied to itself' : t==='AllyMain' ? 'applied to the targeted ally' : '';
+const whoText = (t, who) => t==='Enemy' ? 'applied to the enemy' : t==='Self' ? 'applied to itself' : t==='AllyMain' ? (who && !targetsAlly(who) ? 'applied to the allies in range' : 'applied to the targeted ally') : '';
 const UI = () => parseInt($('#uisize').value)/100;     // page zoom: mouse coordinates arrive in screen px, layout is in css px
 const LVDEF = {ex:5, basic:10, sub:10};                    // skill levels per student (EX 1-5, Basic 1-10, Sub 1-10)
 const levelOf = id => Object.assign({}, LVDEF, tset(team()).lv[id]);
@@ -761,7 +766,11 @@ function skillPanelHtml(rec, types, level){   // a group of skills in one panel,
 // The level each kind of skill is read at: the levels set on the student's card. EX from EX Lv, Basic and Enhanced from Basic Lv, Sub from Sub Lv when the card has that box (0 = locked: shown at Lv 1), else from Basic Lv.
 const skillLevelsFor = (d, L) => ({Ex: L.ex, Public: L.basic, Passive: L.basic, ExtraPassive: d.regenBoost ? Math.max(1, L.sub) : L.basic});
 // The things on the field a student's EX can be aimed at (the Target / Hit box in the Rotation table): what she attacks, or what she heals.
-const aimableEnts = (t, who) => evOf(t).filter(e => e.type === 'entity' && ENTITY[e.ent] && (ENTITY[e.ent].action === 'attack' && aimsAtEnemy(who) || ENTITY[e.ent].action === 'heal' && healsRelic(who)));
+// A student's main EX decides whether she aims at an enemy, unless the cast is one of her alternate EX skills: Mika (Swimsuit)'s main EX only switches between three, aims at nothing, but her Night's Falling Star deals damage
+// to one enemy (so does Aris (Armed)'s Supernova, Toki's lasers, Hina (Dress)'s notes, Rabu's bounce): then that skill's own text decides, read with the same words gen_data.py reads a main EX with.
+const ENEMY_TXT = /target enem|enemy target|one enem|an enem|to enem|nearest enem|all enem|enemies/i;
+const aimsAtEnemyCast = (t, c) => { if(aimsAtEnemy(c.who)) return true; const fm = formOfCast(t, c); return !!(fm && fm.desc && ENEMY_TXT.test(fm.desc) && !/one ally|an ally|target ally|designated ally/i.test(fm.desc)); };
+const aimableEnts = (t, who, c) => evOf(t).filter(e => e.type === 'entity' && ENTITY[e.ent] && (ENTITY[e.ent].action === 'attack' && (c ? aimsAtEnemyCast(t, c) : aimsAtEnemy(who)) || ENTITY[e.ent].action === 'heal' && healsRelic(who)));
 // Students standing in an area effect (Erosion Tower, pillar pulse): only Strikers are on the field. Each one inside loses that effect's Cost Recovery (350 each: it halves their
 // 700 contribution). Unless the boss event says otherwise (the student toggles in its row), every Striker counts.
 // The spans of time Strikers stand inside an area effect: ev.spans = [{f: from clock, to: to clock, in: [student ids]}]. (Older saves kept one span as inFrom / inTo / inside.)
@@ -772,14 +781,24 @@ const relicHeals = (ev, casts) => { const def = ENTITY[ev.ent], mx = def && def.
   return own.concat(fromCasts).sort((a, b) => b.t - a.t).slice(0, mx); };
 const entLife = (ev, casts) => { const def = ENTITY[ev.ent], hs = relicHeals(ev, casts), full = def && def.heals && hs.length >= def.heals.max ? ev.t - hs[hs.length - 1].t : 0, own = ev.dur > 0 ? ev.dur : 0; return full && own ? Math.min(full, own) : (full || own); };   // seconds it stays on the field (0 = to the end)
 const insideIds = (t, ev, everyone) => { const strikers = everyone ? t.roster.slice(0, 6) : t.roster.filter(id => SCHALE[id].squad === 'Main'); const list = Array.isArray(ev.in) ? ev.in : ev.inside; return Array.isArray(list) ? strikers.filter(id => list.includes(id)) : strikers; };
-// An entity a cast aims at (the "Hit" box in the Rotation table) is destroyed by the LAST such cast while it is alive: that cast's student is who destroyed it, and the clock
-// moment (a hair before the cast, so that cast itself still pays the old price) is when the destroyer's reduction and the team's cost gain happen.
+// An entity a cast aims at (the "Hit" box in the Rotation table) is destroyed by the LAST such cast while it is alive: that cast's student is who destroyed it. The destroyer's reduction and the team's cost gain happen
+// when it is destroyed: at the "leaves at" time you typed for it (the cast cannot come after that), or, with none typed, a hair before the cast (so that cast itself still pays the old price).
+// A cast can be aimed at something that appears while the cast is still playing (a lantern shows up a moment after you press the card): the window of a cast starts that far before the thing appears,
+// the length of the cast's own EX animation, and the effects then land when it appears (not before it exists). A cast after the thing left (the "leaves at" you typed) is outside the window.
+const aimOk = (t, ev, c) => c.t <= ev.t + animDur(t, c) + 1e-6 && (!(ev.dur > 0) || c.t >= ev.t - ev.dur - 1e-6);
 function entKills(t, casts){
   const out = [];
   (t.events || []).forEach(ev => { if(ev.type !== 'entity') return; const def = ENTITY[ev.ent]; if(!def || def.action !== 'attack') return;
-    const hits = casts.filter(c => c.hit === ev.id && aimsAtEnemy(c.who) && c.t <= ev.t + 1e-6 && (!(ev.dur > 0) || c.t >= ev.t - ev.dur - 1e-6)); if(!hits.length) return;
-    const c = hits.reduce((x, y) => y.t < x.t ? y : x); out.push({ev, c, at:+(c.t - 0.01).toFixed(3)}); });
+    const hits = casts.filter(c => c.hit === ev.id && aimsAtEnemyCast(t, c) && aimOk(t, ev, c)); if(!hits.length) return;
+    const c = hits.reduce((x, y) => y.t < x.t ? y : x); out.push({ev, c, at:+(ev.dur > 0 ? Math.min(ev.t - ev.dur, c.t - 0.01) : Math.min(ev.t, c.t) - 0.01).toFixed(3)}); });
   return out;
+}
+// Why a cast aimed at something on the field does not count as hitting it ('' when it does, or when nothing is picked).
+function aimNote(t, c){
+  const ev = c.hit ? evOf(t).find(e => e.id === c.hit) : null; if(!ev || ENTITY[ev.ent] == null || aimOk(t, ev, c)) return '';
+  const a = animDur(t, c), nm = String(ev.label || ev.ent);
+  return c.t > ev.t + a ? `Not counted: this cast comes ${+(c.t - ev.t).toFixed(2)} s before ${nm} appears (at ${fmt2(ev.t)}). An EX only hits what appears while it is playing (${+a.toFixed(2)} s for this one): move the cast later or the thing earlier.`
+    : `Not counted: this cast comes after ${nm} left the field (at ${fmt2(ev.t - ev.dur)}).`;
 }
 function eventWindows(t){
   const bd = bossDiff(t), evs = t.events || [];
@@ -1290,7 +1309,7 @@ function render0(){
     const d = SCHALE[c.who], bf = r.buffs, animEnd = r.anim[1], ce = costOf[i], fmx = formOfCast(t, c), exN = fmx ? fmx.name : d.exName;   // exN: the form's own name (Neru's "This'll Hurt, Y'know") when the cast is an alternate form
     const landing = bf.length ? Math.max(...bf.map(b=>b.start)) : animEnd;     // first effect lands
     const end = bf.length ? Math.min(...bf.map(b=>b.end)) : animEnd;
-    const lines = bf.map(b=>`• ${b.label}${pctText(b)} (${whoText(b.target)})\n    ${fmt(b.start)} → ${fmt(b.end)}  (${(b.start-b.end).toFixed(1)}s)`);
+    const lines = bf.map(b=>`• ${b.label}${pctText(b)} (${whoText(b.target, c.who)})\n    ${fmt(b.start)} → ${fmt(b.end)}  (${(b.start-b.end).toFixed(1)}s)`);
     const waste = bf.filter(b=>b.waste);
     const costLine = ce ? `\nCost ${ce.before.toFixed(1)} → ${ce.after.toFixed(1)} (spend ${ce.spend})${ce.ok ? (ce.overload?' [Cost Overload]':'') : ' NOT ENOUGH COST'}` : '';
     L.ex.push({i, lock:!!c.lock, start:c.t, landing, animEnd, end, effect:bf.length>0, est:!!t.estimated, waste:waste.length>0, color: bf.length ? palette(bf[0].stat) : '#7f8fb0', atk: bf.length ? null : ATKCOL[d.bullet] || null,
@@ -1348,7 +1367,7 @@ ${note}`});
         continue;
       }
       const bl = levelOf(id).basic;
-      const eb = eff.map(e=>({label: e.type==='Shield' ? 'Shield' : buffLabel(e.stat,e.target,e.values) + (e.values && e.values.length ? ' '+(Math.abs(pickv(e.values, bl))/100)+'%' : ''), who:whoText(e.target), s:t0-e.apply/FPS, e:t0-e.apply/FPS-e.ms/1000, stat:e.stat, type:e.type}));
+      const eb = eff.map(e=>({label: e.type==='Shield' ? 'Shield' : buffLabel(e.stat,e.target,e.values) + (e.values && e.values.length ? ' '+(Math.abs(pickv(e.values, bl))/100)+'%' : ''), who:whoText(e.target, id), s:t0-e.apply/FPS, e:t0-e.apply/FPS-e.ms/1000, stat:e.stat, type:e.type}));
       if(!eb.length) basicCC(d, bl).forEach(x => eb.push({label: `${x.name} ${x.sec}s` + (x.chance < 100 ? ` (${x.chance}% chance)` : ''), who:'one enemy', s:t0-x.apply/FPS, e:t0-x.apply/FPS-x.sec, cc:true}));   // Stun / Fear / Provoke: the bar after the skill lands shows how long it holds
       const landing = eb.length ? Math.max(...eb.map(x=>x.s)) : animEnd, end = eb.length ? Math.min(...eb.map(x=>x.e)) : animEnd;
       L.bs.push({start:t0, landing, animEnd, end, effect:eb.length>0, est:!measured && !hand, act: hand ? ev.hand : null, color: eb.length ? (eb[0].cc ? CCCOLOR : eb[0].type==='Shield' ? '#9aa7c7' : palette(eb[0].stat)) : '#7f8fb0',
@@ -1558,10 +1577,10 @@ ${note}`});
       cost: `<td class="${cls}"><input type="number" step="1" min="-5" max="${capOf(t)}" data-cb="${i}" value="${ce ? (c.cb != null && Math.abs(ce.before - c.cb) <= 0.02 ? c.cb : +ce.before.toFixed(1)) : ''}" style="width:70px" title="${tip}">${ff ? `<button class="btn fullb" data-full="${i}" title="The cost bar was already full for ${ff.secs} s before this cast (from ${fmt2(ff.T)}), so about ${lostCost} cost of regen was lost. Click to move this cast to the moment the bar filled, ${fmt2(ff.T)}, which is when you would play it.">full ${ff.secs} s</button>` : ''}</td>`,
       chain: `<td style="text-align:center"><button class="btn ${c.after?'chain-on':''}" data-ch="${i}" ${n===0?'disabled':''} title="${c.after?'Tied to the cast above: it follows that cast and goes off the moment the team has the cost for it. Click to untie.':'Cast right after the cast above, the moment the team has the cost for it. Click again to untie.'}">&#9193;</button></td>`,
       student: `<td><select data-w="${i}">${whoOptions(t, c).map(x => `<option value="${x.value}" ${x.selected ? 'selected' : ''}>${x.label}</option>`).join('')}</select></td>`,
-      target: `<td>${(() => { const ents = aimableEnts(t, c.who), nm = e => String(e.label || e.ent).replace(/</g, '&lt;') + (ENTITY[e.ent].single ? '' : ' @ ' + fmt(e.t));   // single: there is only ever one of it, so no time is needed to tell them apart
+      target: `<td>${(() => { const ents = aimableEnts(t, c.who, c), nm = e => String(e.label || e.ent).replace(/</g, '&lt;') + (ENTITY[e.ent].single ? '' : ' @ ' + fmt(e.t));   // single: there is only ever one of it, so no time is needed to tell them apart
         if(targetsAlly(c.who)){ const picked = c.target || c.hit;   // one list: your allies, and (for a heal) the relics on the field
           return `<select data-tg="${i}" class="${picked ? '' : 'notg'}" title="${picked ? '' : 'Pick who this EX targets: its buff or cost reduction only counts once a target is picked.'}"><option value="">(pick target)</option>${t.roster.filter(id=>id!==c.who && ((COPYERS.has(c.who) ? copyable(id) : allyTargetable(id)) || c.target==id)).map(id=>`<option value="${id}" ${c.target==id && !c.hit ? 'selected' : ''}>${sname(id)}</option>`).join('')}${ents.length ? '<optgroup label="On the field">' + ents.map(e => `<option value="e:${e.id}" ${c.hit === e.id ? 'selected' : ''}>${nm(e)}</option>`).join('') + '</optgroup>' : ''}</select>`; }
-        return ents.length ? `<select data-hit="${i}" class="hit" title="Which thing on the field this EX is aimed at. The last attack aimed at one destroys it."><option value="">(boss)</option>${ents.map(e => `<option value="${e.id}" ${c.hit === e.id ? 'selected' : ''}>${nm(e)}</option>`).join('')}</select>` : ''; })()}</td>`,
+        return ents.length ? `<select data-hit="${i}" class="hit${aimNote(t, c) ? ' notg' : ''}" title="${aimNote(t, c).replace(/"/g, '&quot;') || 'Which thing on the field this EX is aimed at. The last attack aimed at one destroys it.'}"><option value="">(boss)</option>${ents.map(e => `<option value="${e.id}" ${c.hit === e.id ? 'selected' : ''}>${nm(e)}</option>`).join('')}</select>` : ''; })()}</td>`,
       ex: `<td>${SCHALE[c.who].forms && SCHALE[c.who].forms.length ? `<select data-form="${i}" style="max-width:118px" title="This student has more than one EX skill. The box shows the one this cast really uses (they usually follow a set order, e.g. Ibuki Swimsuit: first use, then the second EX); pick another to set it yourself.">${(() => { const fi = formIdx(t, c), ds = SCHALE[c.who], nm = f => f === null ? 'Normal' : ds.forms[f].name; const cur = c.form === undefined ? fi : c.form;   // what it will really cast (the usual order unless you picked one)
           return (switcher(c.who) ? '' : `<option value="main" ${cur === null ? 'selected' : ''}>Normal</option>`) + ds.forms.map((f, k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${f.name}</option>`).join(''); })()}</select><br>` : ''}<input type="number" step="1" min="0" style="width:58px" class="${c.cost!=null?'ovr':''}" data-cost="${i}" value="${c.cost ?? ''}" placeholder="${spendOf(t, c)}" title="Cost this EX spends: ${spendOf(t, c)}${c.cost!=null ? ' (set by hand)' : ''}.${isCopy(c) ? ` Rio's copy: the card costs ${ownSpend(t, c, t.casts, true)}, the copy 1 less = ${ownSpend(t, c, t.casts)}${spendOf(t, c) !== ownSpend(t, c, t.casts) && c.cost == null ? ', then the cost cuts on that card (a Seia halving rounds down) make it ' + spendOf(t, c) : ''}.` : ''} Blank = the skill's own cost at its EX level. Type a number to override, e.g. for Kokona's stamp reduction."></td>`,
       note: `<td><input type="text" style="width:140px" value="${c.tag||''}" data-g="${i}"></td>`,
