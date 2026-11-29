@@ -582,7 +582,7 @@ const INPLACE = {10111: [null], 10134: [1], 10086: [null, 0, 1]};
 const REDRAWERS = new Set([10062, 10102, 10122, 10143, 20060]);
 // Hanako (Swimsuit), SchaleDB's skill texts: "Filling Up" charges her water gauge by 40% whenever an ally other than her uses an EX skill (it holds 2 full charges, 200%); her EX "Wet All Over",
 // with at least one full charge in the gauge, consumes it and "immediately redraws the EX Skill", so with a full gauge she can be cast again and again. gain/cap/use are percents of the gauge.
-// Taken from the text, not checked in a recording yet. Assumed: the gauge starts empty, Rio's EX and the copies she hands out count as an ally's EX, her own copy neither charges nor uses the gauge.
+// From the text and the Kurokage guide video (see cardStep1 for the copy rule). Assumed: the gauge starts empty, Rio's EX and the copies she hands out count as an ally's EX, a copy of her EX does not charge it.
 const GAUGE = {10074: {gain: 40, cap: 200, use: 100}};
 // The hand and queue at the start of the battle, from the five starting skills set in the Team tab (the sixth student follows them); null until they are all set.
 function startCards(t){
@@ -611,6 +611,12 @@ function cardStep1(st, c, asCopy, form){   // form: which EX the cast is (formId
   if(mode === 'real' && INPLACE[me] && INPLACE[me].includes(form === undefined ? null : form)){ hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true}; }   // redrawn at once: same slot, the queue does not move
   const G = mode === 'real' ? GAUGE[me] : null, had = G && st.gauge ? st.gauge[me] || 0 : null;   // a gauge student's own (real) card: a full charge in the gauge is used up and the card comes straight back
   if(had !== null && had >= G.use){ st.gauge[me] = had - G.use; hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true, gaugeUse: {had, left: had - G.use, used: true}}; }
+  // Rio's copy of a gauge student's EX, seen in the Kurokage video (2026-11-29): with a full charge in the gauge and her own card waiting in the queue, the copy uses the charge and her own card is drawn
+  // into the slot (instead of the next card); Rio's card goes to the back. With her card already in the hand (twice in the same video) or no charge, the slot takes the next card as for any other copy.
+  if(mode === 'copy' && GAUGE[me] && st.gauge && (st.gauge[me] || 0) >= GAUGE[me].use && q.includes(me)){
+    const had2 = st.gauge[me], back2 = hand[k].id; st.gauge[me] = had2 - GAUGE[me].use; q.push(back2); q.splice(q.indexOf(me), 1); hand[k] = {id: me, copy: 0};
+    return {mode, slot: k, made: false, back: back2, pulled: true, gaugeUse: {had: had2, left: had2 - GAUGE[me].use, used: true}};
+  }
   const back = hand[k].id; q.push(back); hand[k] = {id: q.shift(), copy: 0};   // (pushing first only matters when nothing is waiting: the card then comes straight back)
   return {mode, slot: k, made: false, back, ...(had !== null ? {gaugeUse: {had, left: had, used: false}} : {})};   // back: whose card went to the back of the queue (Rio's, when a copy was used)
 }
@@ -642,6 +648,7 @@ function cardsNote(r){
   if(r.mode === 'missing') return [true, r.want === 'copy' ? `No copy of ${who}'s card is in the hand here (Rio has not copied it, or the copy is used up), so this cast cannot be played as planned. The hand is shown as it was before it.`
     : r.copyInHand ? `${who}'s own card is not in the hand here, only Rio's copy of it: pick "${who} (Copy)" in the Student box if that is the cast you mean.`
     : `${who}'s card is not in the hand here (it is still waiting in the queue), so this cast cannot be played as planned. The hand is shown as it was before it.`];
+  if(r.pulled) return [false, `Rio's copy of ${who}'s EX uses a full charge of the water gauge (${r.gaugeUse.had}% to ${r.gaugeUse.left}%): ${who}'s own card is drawn into the slot straight away (it was waiting in the queue), and Rio's card goes to the back.`];
   if(r.gaugeUse) return [false, r.gaugeUse.used ? `${who}'s water gauge held ${r.gaugeUse.had}%: one full charge is used (${r.gaugeUse.left}% left), so her EX is redrawn at once and comes straight back into the same slot.`
     : `${who}'s water gauge is at ${r.gaugeUse.had}%, under one full charge: no redraw, her card goes to the back of the queue like any other.`];
   if(r.redraws) return [true, `${who}'s EX can redraw the card at once, depending on a gauge or stance the tool does not follow (not checked in a recording yet): the cards after this one may be wrong.`];

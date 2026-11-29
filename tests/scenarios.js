@@ -447,6 +447,29 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     E.cardStep(s, { who: id('Rio'), target: id(HS) }, false); const r = E.cardStep(s, { who: id(HS) }, true);
     eq('Rio\'s copy of Hanako\'s EX: not redrawn, no charge used, no charge added; Rio\'s card goes to the back', [r.mode, !!r.again, G(s), r.back, s.queue.map(i => D[i].name).pop()], ['copy', false, 160, id('Rio'), 'Rio']); } }
 
+// Rio's copy of Hanako (Swimsuit)'s EX, read from the Kurokage Torment Purple Urban guide video (ZeroSumSame, 2026-11-29; 33 casts, Hikari / Aru (Dress) / Mari (Pop Idol) / Hanako (Swimsuit) / Kisaki / Rio).
+// Seen in the footage: the first copy (cast 6) is used while Hanako's own card is in the hand and the next queued card (Mari) drops into the slot; the last copy (cast 32) is used while her card waits in the queue and her own card
+// drops into the slot instead of the next one (Aru), using a charge of the gauge, so the Hanako cast after it (cast 33) is not redrawn and Aru takes the slot.
+{ const HS = 'Hanako (Swimsuit)', MA = 'Mari (Pop Idol)', AD = 'Aru (Dress)', tk = team(['Hikari', AD, MA, HS, 'Kisaki', 'Rio']); tk.startOrder = [AD, MA, 'Hikari', 'Rio', 'Kisaki'].map(id);
+  const plan = [[AD, 218.23, 0, HS], [MA, 213.77, 0, HS], ['Hikari', 213.76, 0, HS], ['Rio', 213.75, 0, HS], ['Kisaki', 209.81, 0, HS], [HS, 206.35, 1], [HS, 202.51, 0], [HS, 198.67, 0], [MA, 198.66, 0, AD], [HS, 194.83, 0], ['Hikari', 182.6, 0, HS], ['Rio', 182.59, 0, MA], [MA, 173.69, 1, HS], [MA, 167.75, 0, AD], ['Kisaki', 162.8, 0, HS], [AD, 159.34, 0, HS], [HS, 158.85, 0], ['Rio', 158.84, 0, HS],
+    [HS, 152.91, 0], [HS, 149.07, 0], [MA, 149.06, 0, HS], ['Hikari', 149.05, 0, HS], ['Kisaki', 148.94, 0, HS], [HS, 141.03, 1], [MA, 141.02, 0, AD], [HS, 137.19, 0], [HS, 133.35, 0], [AD, 129.15, 0, HS], [HS, 125.19, 0], ['Rio', 121.23, 0, HS], ['Kisaki', 115.3, 0, HS], [HS, 111.34, 1], [HS, 107.5, 0]];
+  const cs = plan.map(([n, x, cp, tg]) => { const c = cast(tk, n, x); if (cp) c.copy = true; if (tg) c.target = id(tg); return c; }), st = E.cardStrips(tk), R = c => st.casts.get(c), nm2 = h => h.map(s => D[s.id].name).sort();
+  eq('Kurokage: all 33 casts can be played (none is flagged as not in the hand)', cs.filter(c => R(c).mode === 'missing').length, 0);
+  eq('Kurokage cast 6 (the first copy of Hanako, her own card in hand): the next card (Mari) drops into the slot, nothing pulled, the gauge keeps its 200%', [nm2(R(cs[5]).hand), !!R(cs[5]).pulled, R(cs[5]).gauge[id(HS)]], [[AD, MA, HS].sort(), false, 200]);
+  eq('Kurokage casts 7 and 8: Hanako is redrawn at once both times (gauge 200 -> 100 -> 0); cast 10 with 40% is not', [R(cs[6]).again, R(cs[7]).again, R(cs[9]).again, R(cs[7]).gauge[id(HS)]], [true, true, undefined, 0]);
+  eq('Kurokage cast 29 (Hanako at 40%): not redrawn, Rio takes the slot', [R(cs[28]).again, nm2(R(cs[28]).hand)], [undefined, ['Hikari', 'Kisaki', 'Rio']]);
+  eq('Kurokage cast 32 (the last copy, her card in the queue, gauge 120%): her own card is drawn into the slot and a charge is used (20% left)', [!!R(cs[31]).pulled, nm2(R(cs[31]).hand), R(cs[31]).gauge[id(HS)], R(cs[31]).queue.map(i => D[i].name)], [true, ['Hanako (Swimsuit)', 'Hikari', MA].sort(), 20, [AD, 'Kisaki', 'Rio']]);
+  eq('Kurokage cast 33 (Hanako, 20%): castable, not redrawn, Aru takes her slot: the hand in the video after it is Hikari, Aru, Mari', [R(cs[32]).mode, !!R(cs[32]).again, nm2(R(cs[32]).hand)], ['real', false, ['Hikari', AD, MA].sort()]);
+  eq('the note says what the copy did', [/uses a full charge of the water gauge \(120% to 20%\)/.test(E.cardsNote(R(cs[31]))[1]), E.cardsNote(R(cs[5]))[1]], [true, "The copy is used up: Rio's card goes to the back of the queue."]);
+  // cardStep on its own: the three cases of the rule
+  const mkc = (hand, queue, gauge) => ({ hand: hand, queue: queue.map(id), gauge: { [id(HS)]: gauge } }), cp0 = k => ({ id: id('Rio'), copy: id(HS) }), real = n => ({ id: id(n), copy: 0 });
+  { const s = mkc([cp0(), real('Seia'), real('Mika')], [AD, HS, 'Kisaki'], 120), r = E.cardStep(s, { who: id(HS) }, true);
+    eq('a copy of Hanako with 100%+ and her card in the queue pulls it into the slot, uses a charge (+40 for the ally EX is not added: it is her own)', [r.pulled, D[s.hand[0].id].name, s.gauge[id(HS)], s.queue.map(i => D[i].name)], [true, HS, 20, [AD, 'Kisaki', 'Rio']]); }
+  { const s = mkc([cp0(), real('Seia'), real('Mika')], [AD, HS, 'Kisaki'], 80), r = E.cardStep(s, { who: id(HS) }, true);
+    eq('with only 80% in the gauge the copy takes the next card as usual', [!!r.pulled, D[s.hand[0].id].name, s.gauge[id(HS)], s.queue.map(i => D[i].name)], [false, AD, 80, [HS, 'Kisaki', 'Rio']]); }
+  { const s = mkc([cp0(), real(HS), real('Mika')], [AD, 'Kisaki', 'Seia'], 200), r = E.cardStep(s, { who: id(HS) }, true);
+    eq('with her own card already in the hand nothing is pulled, no charge is used', [!!r.pulled, D[s.hand[0].id].name, s.gauge[id(HS)], s.queue.map(i => D[i].name)], [false, AD, 200, ['Kisaki', 'Seia', 'Rio']]); } }
+
 // Rio's copy as a choice in the Student box ("Mika (Copy)", c.copy = true): cost, form, busy rule, options
 { const names = ['Seia', 'Mika', 'Kotama (Camp)', 'Aru (Dress)', 'Rio', 'Kisaki'], tc = team(names), m = cast(tc, 'Mika', 200), mc = cast(tc, 'Mika', 190), r = cast(tc, 'Rio', 195); r.target = id('Mika'); mc.copy = true;
   eq('isCopy: the flag, and the old Note "copy" until the flag is set', [E.isCopy(m), E.isCopy(mc), E.isCopy({tag: 'COPY'}), E.isCopy({tag: 'a copy', copy: false}), E.isCopy({tag: 'nothing'})], [false, true, true, false, false]);
