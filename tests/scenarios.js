@@ -625,4 +625,28 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('a copy cast long after Rio is not touched', c.t, before); }
 }
 
+// A card drawn into the hand by a cast shows up E.DRAW_DELAY (16 frames = 0.53 s) after that press (measured: 8 plain draws in the Binah, Hod Yellow and Kaiten recordings, 0.50-0.57 s of game clock), so the row
+// that casts the drawn card cannot sit right behind the row that draws it. Found in a saved Yesod rotation: Reisa and then Mari, 0.01 s apart, Mari's card being the one Reisa's cast draws.
+{ const names = ['Seia', 'Mika', 'Kotama (Camp)', 'Aru (Dress)', 'Rio', 'Kisaki'], mk = () => { const t = team(names); t.startOrder = ['Seia', 'Mika', 'Kotama (Camp)', 'Aru (Dress)', 'Rio'].map(id); E.setTotal(240); return t; };
+  const D0 = +(200 - E.DRAW_DELAY).toFixed(3);
+  eq('the delay is 16 frames, about half a second', [Math.round(E.DRAW_DELAY * 30), E.DRAW_DELAY > 0.5 && E.DRAW_DELAY < 0.55], [16, true]);
+  { const t = mk(), s = cast(t, 'Seia', 200), k = cast(t, 'Aru (Dress)', 199.99); s.id = 'ss'; k.id = 'kk'; k.after = 'ss';
+    eq('Seia\'s press draws Aru (the front of the queue); Mika was in the opening hand', [E.drawnAt(t, id('Aru (Dress)'), 199.9, k), E.drawnAt(t, id('Mika'), 199.9, null)], [200, null]);
+    eq('Aru 0.01 s behind the press that draws her is inside the wait: busy until half a second after it', [E.ownBusy(t, k, 199.99), E.drawWait(t, k)], [D0, 200]);
+    eq('at the end of the wait she is fine', [E.ownBusy(t, k, D0 - 0.01), E.drawWait(t, Object.assign({}, k, {t: D0 - 0.01}))], [null, null]);
+    eq('a card from the opening hand has no wait', E.ownBusy(t, Object.assign({}, cast(t, 'Mika', 199.99)), 199.99), null);
+    t.casts.pop();
+    E.applyChains(t); eq('a row tied right behind the cast that draws its card is placed half a second after it, not 0.01 s', k.t, +E.floor2(D0).toFixed(2));
+    k.t = 199.99; E.applyChains(t); eq('a saved row inside the wait is left alone by a reload (and shows as busy)', [k.t, E.ownBusy(t, k, k.t) !== null], [199.99, true]);
+    eq('Re-time by cost moves it behind the wait, a second Re-time has nothing left', [E.retimeByCost(t) >= 1, k.t <= D0 + 1e-9, E.retimeByCost(t)], [true, true, 0]); }
+  { const t = mk(); t.startOrder = null; const s = cast(t, 'Seia', 200), k = cast(t, 'Kisaki', 199.99);
+    eq('with no starting skills set the cards are not followed: no wait', [E.drawLog(t, null), E.ownBusy(t, k, 199.99)], [null, null]); }
+  { const t = mk(), s = cast(t, 'Seia', 200), k = cast(t, 'Kisaki', 150), ss = E.drawLog(t, k).length;
+    eq('a card drawn long ago is there: no wait', [E.ownBusy(t, k, 150), E.drawnAt(t, id('Aru (Dress)'), 150, k)], [null, 200]);
+    eq('the log is kept while nothing changes and rebuilt when a cast moves', [E.drawLog(t, k) === E.drawLog(t, k), (() => { const a = E.drawLog(t, k); s.t = 190; return E.drawLog(t, k) !== a; })()], [true, true]); }
+  // a redraw at once (Hanako (Swimsuit) with a full gauge) is a draw too
+  { const HS = 'Hanako (Swimsuit)', t = team([HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki', 'Rio']); t.startOrder = [HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki'].map(id); E.setTotal(240);
+    cast(t, 'Seia', 230); cast(t, 'Mika', 226); cast(t, 'Aru (Dress)', 222); const h1 = cast(t, HS, 218), h2 = cast(t, HS, 217.9);
+    eq('Hanako with 120% in the gauge is redrawn at once, but the redrawn card is only there half a second after her press', [E.drawnAt(t, id(HS), 217.9, h2), E.drawWait(t, h2), E.ownBusy(t, h2, 217.9) <= +(218 - E.DRAW_DELAY).toFixed(3)], [218, 218, true]); } }
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);

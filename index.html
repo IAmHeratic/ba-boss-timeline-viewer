@@ -568,6 +568,39 @@ function copySource(t, c){
   return p && p.id === c.who ? p.cast : null;
 }
 const copyWait = (t, c) => { const s = copySource(t, c); return !!s && c.t < s.t - 1e-6 && c.t > s.t - COPY_DELAY + 1e-6; };   // the copy row sits inside the wait for Rio's cast
+// A card drawn into the hand is not there at once either: after the press that drew it the slot is empty, then the new card flashes in. That takes 16 frames = 0.53 s of game time, measured on 8 plain draws in 3
+// recordings (Binah 0.51 / 0.50 / 0.55 s, Hod Yellow 0.57 / 0.53 s, Kaiten 0.53 / 0.57 s; the same at 1.0x and 1.7x game speed). The quickest re-press of a drawn card seen was 0.88 s. Until it is there the card
+// cannot be cast, so a row tied to the cast that draws its card (the chain) goes DRAW_DELAY after it, not 0.01 s.
+const DRAW_DELAY = 16/FPS;
+// The hand as the casts play, kept as a log of [{t, id, kind: 'press' | 'draw'}] in time order: a card leaves the hand when it is pressed and a card is drawn into the slot. The cast being placed and the casts tied to it
+// are left out (they follow it). Kept per team while the casts, the starting skills and the roster stay as they are; null when the starting skills are not all set.
+const DRAWLOGS = new WeakMap();
+function drawLog(t, c){
+  const real = c && t.casts.includes(c), skip = real ? new Set([c, ...chainKids(t, c)]) : null;
+  let h1 = 17, h2 = 29;
+  for(const o of t.casts){ if(skip && skip.has(o)) continue; const v = Math.round(o.t * 100) * 7 + o.who * 3 + (isCopy(o) ? 5 : 0) + (o.target || 0) * 11 + (o.form == null ? 0 : o.form + 1) * 13; h1 = (h1 * 31 + v) % 2147483629; h2 = (h2 * 37 + v) % 2147483587; }
+  for(const id of (t.startOrder || [])){ h1 = (h1 * 31 + id) % 2147483629; h2 = (h2 * 37 + id) % 2147483587; }
+  for(const id of t.roster){ h1 = (h1 * 31 + id + 1) % 2147483629; h2 = (h2 * 37 + id + 1) % 2147483587; }
+  const key = h1 + ':' + h2; let box = DRAWLOGS.get(t); if(!box){ box = new Map(); DRAWLOGS.set(t, box); }
+  const mk = real ? c : null, hit = box.get(mk); if(hit && hit.key === key) return hit.log;
+  const s0 = startCards(t); let log = null;
+  if(s0){
+    const st = {hand: s0.hand.map(x => ({...x})), queue: s0.queue.slice(), gauge: {...s0.gauge}}; log = [];
+    t.casts.filter(o => !(skip && skip.has(o))).sort((a, b) => b.t - a.t).forEach(o => {
+      const r = cardStep(st, o, isCopy(o), INPLACE[o.who] ? formIdx(t, o) : undefined); if(r.mode === 'missing' || r.slot < 0) return;
+      if(r.mode === 'real') log.push({t: o.t, id: o.who, kind: 'press'});
+      const nc = st.hand[r.slot]; if(nc && !nc.copy) log.push({t: o.t, id: nc.id, kind: 'draw'});
+    });
+  }
+  box.set(mk, {key, log}); return log;
+}
+// The press that drew `who`'s card into the hand, as the casts earlier than T (bigger numbers) leave it: its time, or null when the card has been there from the start (or is not in the hand at all).
+function drawnAt(t, who, T, c){
+  const log = drawLog(t, c); if(!log) return null; let at = null;
+  for(const e of log){ if(!(e.t > T + 1e-6)) break; if(e.id === who) at = e.kind === 'draw' ? e.t : null; }
+  return at;
+}
+const drawWait = (t, c) => { if(isCopy(c)) return null; const a = drawnAt(t, c.who, c.t, c); return a !== null && c.t < a - 1e-6 && c.t > a - DRAW_DELAY + 1e-6 ? a : null; };   // the press this row sits too close to: its card is not drawn yet
 // The Student box of a row: the team, and the one copy Rio holds at that point ("<student> (Copy)", value "copy:<id>"). A copy already chosen for the row stays in the list.
 function whoOptions(t, c){
   const out = t.roster.map(id => ({value: String(id), label: sname(id), selected: id == c.who && !isCopy(c), copy: false})), pend = pendingCopy(t, c), ids = [];
@@ -1053,6 +1086,9 @@ function ownBusy(t, c, T){
   // Rio's copy: the card is not there yet while her cast is still turning it (COPY_DELAY)
   { const src = isCopy(c) ? copySource(t, c) : null;
     if(src && src.t > T + 1e-6){ const e = +(src.t - COPY_DELAY).toFixed(3); if(e < T - 1e-6) end = end === null ? e : Math.min(end, e); } }
+  // A card another cast drew into the hand is not there yet (DRAW_DELAY after that press); a copy is held back by its own, longer wait above.
+  { const a = isCopy(c) ? null : drawnAt(t, c.who, T, c);
+    if(a !== null && a > T + 1e-6){ const e = +(a - DRAW_DELAY).toFixed(3); if(e < T - 1e-6) end = end === null ? e : Math.min(end, e); } }
   // A phase change with a length is a transition the player cannot act in: nobody can cast until it is over.
   for(const e of (t.events || [])){ if(e.type !== 'phase' || !(e.dur > 0)) continue; const to = +(e.t - e.dur).toFixed(3); if(T < e.t - 1e-6 && T > to + 1e-6) end = end === null ? to : Math.min(end, to); }
   return end;   // callers re-check after moving to this moment, in case another earlier cast of hers covers it too
@@ -1585,7 +1621,7 @@ ${note}`});
           return (switcher(c.who) ? '' : `<option value="main" ${cur === null ? 'selected' : ''}>Normal</option>`) + ds.forms.map((f, k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${f.name}</option>`).join(''); })()}</select><br>` : ''}<input type="number" step="1" min="0" style="width:58px" class="${c.cost!=null?'ovr':''}" data-cost="${i}" value="${c.cost ?? ''}" placeholder="${spendOf(t, c)}" title="Cost this EX spends: ${spendOf(t, c)}${c.cost!=null ? ' (set by hand)' : ''}.${isCopy(c) ? ` Rio's copy: the card costs ${ownSpend(t, c, t.casts, true)}, the copy 1 less = ${ownSpend(t, c, t.casts)}${spendOf(t, c) !== ownSpend(t, c, t.casts) && c.cost == null ? ', then the cost cuts on that card (a Seia halving rounds down) make it ' + spendOf(t, c) : ''}.` : ''} Blank = the skill's own cost at its EX level. Type a number to override, e.g. for Kokona's stamp reduction."></td>`,
       note: `<td><input type="text" style="width:140px" value="${c.tag||''}" data-g="${i}"></td>`,
       ref: `<td style="text-align:center"><button class="btn refbtn ${(c.imgs || []).length ? 'has' : ''}" data-ref="${i}" title="${(c.imgs || []).length ? 'Show the reference image' + ((c.imgs || []).length > 1 ? 's' : '') + ' for this row' : 'No reference image yet: click to add one (or paste a screenshot with Ctrl+V on a selected row)'}">&#128247;${(c.imgs || []).length > 1 ? '<sub>' + c.imgs.length + '</sub>' : ''}</button></td>`,
-      time: `<td style="white-space:nowrap"><input type="text" class="${timed(c) ? 'ovr' : ''}${busy !== null ? ' busy' : ''}" value="${fmt2(c.t)}" data-t="${i}" title="${busy !== null ? (copyWait(t, c) ? `Not castable here: Rio's copy only appears ${(COPY_DELAY).toFixed(1)} s after her cast, until then her card is greyed out. The earliest is ` + fmt2(busy) + '. ' : 'Not castable here: her own EX animation, or a phase transition, is still going on. In the game this card is greyed out until ' + fmt2(busy) + '. ') : ''}${timed(c) ? 'A time you set (orange). Clear the box to let the cost place this cast again.' : 'Where the cost (or the chain) puts this cast. Type a time, for example 2:30.866, to pin it.'}"></td>`,
+      time: `<td style="white-space:nowrap"><input type="text" class="${timed(c) ? 'ovr' : ''}${busy !== null ? ' busy' : ''}" value="${fmt2(c.t)}" data-t="${i}" title="${busy !== null ? (copyWait(t, c) ? `Not castable here: Rio's copy only appears ${(COPY_DELAY).toFixed(1)} s after her cast, until then her card is greyed out. The earliest is ` + fmt2(busy) + '. ' : drawWait(t, c) !== null ? `Not castable here: this card is drawn into the hand by the cast at ${fmt2(drawWait(t, c))} and only shows up ${DRAW_DELAY.toFixed(2)} s after that press. The earliest is ` + fmt2(busy) + '. ' : 'Not castable here: her own EX animation, or a phase transition, is still going on. In the game this card is greyed out until ' + fmt2(busy) + '. ') : ''}${timed(c) ? 'A time you set (orange). Clear the box to let the cost place this cast again.' : 'Where the cost (or the chain) puts this cast. Type a time, for example 2:30.866, to pin it.'}"></td>`,
       act: `<td style="white-space:nowrap"><button class="btn lockb ${c.lock ? 'on' : ''}" data-lock="${i}" title="${c.lock ? 'Locked: nothing on this row can change and the bar cannot be dragged. Click to unlock.' : 'Lock this row: freeze its time, cost, student and the rest, and keep the planner from moving it.'}">${c.lock ? '&#128274;' : '&#128275;'}</button> <button class="btn" data-x="${i}">✕</button></td>`};
     rt += `<tr data-row="${i}" class="${hlRow === cid(c) ? 'hl' : ''}${c.lock ? ' locked' : ''}${cardsFor && cardsFor.has(c) ? ' hascards' : ''}">${colShown.map(id => cell[id]).join('')}${cell.act}</tr>`;
     if(cardsFor && cardsFor.has(c)) rt += cardsRowHtml(cardsData.casts.get(c), colShown.length + 1, hlRow === cid(c), i);   // the cards in hand after this cast, in a row of their own under it
