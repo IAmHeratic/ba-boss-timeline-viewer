@@ -730,4 +730,103 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('chain: with the Overload on Mika a cost-6 cast chained behind the row above goes where the bar shows 1, not 6 (the first time)', [fresh > waited + 3, fresh > 160], [true, true]);
     eq('chain: ... and chaining it again after the Overload was set gives the same moment (it is not left where it waited for 6)', [mika.t, waited > 150 && waited < 160], [fresh, true]); } }
 
+// Ibuki (Swimsuit): her first EX designates up to two allied Strikers as her Friends, and every later cast buffs those two. The picks are made once, on the designating cast.
+{ const IB = 'Ibuki (Swimsuit)', ib = id(IB), mi = id('Mika'), ko = id('Kokona'), mk = id('Maki'), ki = id('Kisaki'), names = [IB, 'Mika', 'Kokona', 'Maki', 'Kisaki', 'Nagisa (Swimsuit)'];
+  const build = () => { const t = team(names); t.startOrder = names.slice(0, 5).map(id); const c = [cast(t, IB, 175), cast(t, IB, 150), cast(t, IB, 110)]; return { t, c }; };
+  const fr = (t, c) => c.map(x => E.friendsOf(t, x));
+  { const { t, c } = build();
+    eq('Ibuki: only her first cast designates (the later ones are "Which One Should I Pick?")', c.map(x => E.designates(t, x)), [true, false, false]);
+    eq('Ibuki: with nobody picked she has no Friends', fr(t, c), [[], [], []]);
+    E.opSetFriend(t, c[0], 0, mi); E.opSetFriend(t, c[0], 1, ko);
+    eq('Ibuki: the two picks on her first cast are the Friends of every cast of hers', fr(t, c), [[mi, ko], [mi, ko], [mi, ko]]);
+    eq('Ibuki: the picks are stored on the first cast only (target, target2)', [c[0].target, c[0].target2, c[1].target, c[1].target2, c[2].target], [mi, ko, undefined, undefined, undefined]);
+    E.opSetFriend(t, c[0], 1, mi);
+    eq('Ibuki: the same student cannot be both Friends: picking Mika as the second takes her off the first and moves up', [c[0].target, c[0].target2], [mi, undefined]);
+    E.opSetFriend(t, c[0], 1, ko); E.opSetFriend(t, c[0], 0, '');
+    eq('Ibuki: clearing the first Friend moves the second up', [c[0].target, c[0].target2, fr(t, c)[2]], [ko, undefined, [ko]]);
+    E.opSetFriend(t, c[0], 0, mi); E.opSetFriend(t, c[0], 1, ko);
+    c[0].target = ki;   // (a Special in the file: only Strikers can be Friends)
+    eq('Ibuki: a Special is never a Friend', E.friendsOf(t, c[1]), [ko]);
+    c[0].target = mi;
+    // a cast of hers set to the normal EX again designates again, with its own picks; the casts after it follow that one
+    c[2].form = null; E.opSetFriend(t, c[2], 0, mk);
+    eq('Ibuki: a second designating cast has its own Friends, the casts before it keep the first pair', fr(t, c), [[mi, ko], [mi, ko], [mk]]);
+    delete c[2].form;
+    // a Friend leaving the team goes from the picks and the second moves up
+    E.forgetTarget(t, mi);
+    eq('Ibuki: when a Friend is removed from the team the other moves up', [c[0].target, c[0].target2, fr(t, c)[1]], [ko, undefined, [ko]]);
+    t.roster = t.roster.filter(x => x !== ko);
+    eq('Ibuki: a pick that is no longer in the team is not a Friend', fr(t, c)[1], []); }
+  // the Target cell: two boxes on the designating cast, text on the rest
+  { const { t, c } = build(), h0 = E.friendsCellHtml(t, c[0], 0), h1 = E.friendsCellHtml(t, c[1], 1);
+    eq('Ibuki cell: the first cast has two Friend boxes, the first marked as missing, only Strikers and not herself to choose from', [(h0.match(/data-fr="0"/g) || []).length, /data-k="0"[^>]*class="notg"/.test(h0), /data-k="1"[^>]*class=""/.test(h0), ['Mika', 'Kokona', 'Maki'].every(n => h0.includes('>' + n + '<')), ['Kisaki', 'Nagisa', 'Ibuki'].some(n => h0.includes('>' + n)), /data-fr="0"/.test(h1)], [2, true, true, true, false, false]);
+    eq('Ibuki cell: a later cast with nobody picked says so', /no Friends picked/.test(h1), true);
+    E.opSetFriend(t, c[0], 0, mi); E.opSetFriend(t, c[0], 1, ko);
+    const h0b = E.friendsCellHtml(t, c[0], 0), h1b = E.friendsCellHtml(t, c[1], 1);
+    eq('Ibuki cell: a later cast shows both Friends; each box leaves the other pick out of its list and has its own selected', [/Friends: Mika and Kokona/.test(h1b), /<option value="\d+" selected>Mika</.test(h0b), /<option value="\d+" selected>Kokona</.test(h0b), (h0b.match(/>Mika</g) || []).length, (h0b.match(/>Kokona</g) || []).length], [true, true, true, 1, 1]);
+    const got = E.friendsText(t, c[1]), t2 = team(names), none = E.friendsText(t2, cast(t2, IB, 100));
+    eq('Ibuki popup: the buff says whom it goes to, and what is missing', [got, none], ['applied to her Friends: Mika and Kokona', 'applied to her Friends (none picked: choose them on her first EX)']); }
+  // Insert above her designating cast: the new row is the designating one now and keeps the Friends
+  { const { t, c } = build(); E.opSetFriend(t, c[0], 0, mi); E.opSetFriend(t, c[0], 1, ko); const n = E.opInsert(t, c[0], 'above');
+    eq('Ibuki: a row inserted above her first cast designates and carries the same Friends; the old first cast is a later cast', [E.designates(t, n), E.designates(t, c[0]), n.target, n.target2, E.friendsOf(t, c[0])], [true, false, mi, ko, [mi, ko]]); }
+  // Swap: a Friend swapped for another Striker follows; Ibuki swapped for another Special leaves her Friends behind
+  { const { t, c } = build(); E.opSetFriend(t, c[0], 0, mi); E.opSetFriend(t, c[0], 1, ko); const aru = id('Aru'), p = E.swapPlan(t, ko, aru);
+    eq('swap: the plan counts a cast whose second Friend is the student leaving', p.targets, 1);
+    E.opSwapStudent(t, ko, aru);
+    eq('swap: a Friend swapped for another Striker is still a Friend (first or second pick)', [c[0].target, c[0].target2, E.friendsOf(t, c[1])], [mi, aru, [mi, aru]]);
+    const reisa = id('Reisa (Magical)'); E.opSwapStudent(t, ib, reisa);
+    eq('swap: Ibuki swapped for another Special: her Friends stay behind, the new student has no Target from them', [c[0].who === reisa, c[0].target, c[0].target2, c[1].target], [true, undefined, undefined, undefined]); }
+  // the boxes read "Friend 1" and "Friend 2" until someone is picked
+  { const { t, c } = build(), h = E.friendsCellHtml(t, c[0], 0);
+    eq('Ibuki cell: the empty boxes read Friend 1 and Friend 2', [/<option value="">Friend 1<\/option>/.test(h), /<option value="">Friend 2<\/option>/.test(h)], [true, true]); }
+  // Seashells: +3 each time a Friend spends skill cost after the designation (a free cast, a cast of anyone else and a cast before the designation count for nothing); 12 make the Flower: "Which One Should I Pick?" x1.2
+  { const t = team(names); t.startOrder = names.slice(0, 5).map(id);
+    cast(t, 'Mika', 178);                                           // before she designated anyone: not counted
+    const d = cast(t, IB, 175); E.opSetFriend(t, d, 0, mi); E.opSetFriend(t, d, 1, ko);
+    cast(t, 'Mika', 170); cast(t, 'Kokona', 165); cast(t, 'Maki', 163);   // Maki is not a Friend
+    const i1 = cast(t, IB, 160);                                    // 6 Seashells
+    const free = cast(t, 'Mika', 150); free.cost = 0; cast(t, 'Kokona', 145);   // the free cast adds nothing
+    const i2 = cast(t, IB, 140);                                    // 9
+    cast(t, 'Mika', 135); const i3 = cast(t, IB, 130);              // 12: the Flower
+    cast(t, 'Kokona', 120); const i4 = cast(t, IB, 110);            // still 12 (no more Seashells once she has the Flower)
+    const sea = [d, i1, i2, i3, i4].map(c => E.seashells(t, c)), val = c => E.resolve(c).buffs.map(b => [b.val, !!b.flower]);
+    eq('Seashells: 0 at the designation, +3 per paid Friend cast after it, capped at 12', sea, [0, 6, 9, 12, 12]);
+    eq('Seashells: the Flower makes the Crit Damage buff 1.2x (60.72% -> 72.86% at EX Lv 5), the casts before it are plain', [val(i1), val(i2), val(i3), val(i4)], [[[60.72, false]], [[60.72, false]], [[72.86, true]], [[72.86, true]]]);
+    eq('Seashells: the buff still lasts 28 s and the designating cast has no buff', [E.resolve(i3).buffs.map(b => +(b.start - b.end).toFixed(2)), E.resolve(d).buffs.length], [[28], 0]);
+    eq('Seashells: a moment works as well as a cast (9 at 142 s; 12 from 135 s, the Friend cast at 135 s counts first at that very moment)', [E.seashells(t, { who: ib, t: 142 }), E.hasFlower(t, { who: ib, t: 136 }), E.hasFlower(t, { who: ib, t: 135 }), E.hasFlower(t, { who: ib, t: 134.99 })], [9, false, true, true]);   // (a Friend cast at that very moment counts first)
+    const cellOf = c => E.friendsCellHtml(t, c, 0);
+    eq('Seashells: the Target cell of a later cast shows the count, then the Flower; the designating cast shows neither', [/Seashells 6\/12/.test(cellOf(i1)), /Seashells 9\/12/.test(cellOf(i2)), /Seashell Flower: x1\.2/.test(cellOf(i3)), /Seashell/.test(cellOf(d))], [true, true, true, false]);
+    E.opSetFriend(t, d, 0, ''); E.opSetFriend(t, d, 0, ''); E.opSetFriend(t, d, 0, mi);   // Kokona moves up and is cleared, Mika alone is picked: only Mika's casts count (170, 150 is free, 135)
+    eq('Seashells: with Mika alone as the Friend only her paid casts count (170 and 135 before the cast at 130)', E.seashells(t, i3), 6);
+    E.opSetFriend(t, d, 0, '');
+    eq('Seashells: with nobody picked there are none', E.seashells(t, i3), 0); }
+  // Basic Skill timing: nothing until her first EX, then every 30 s from that cast (held behind her own EX animation like any Basic)
+  { const t = team(names);
+    eq('Basic: with no EX cast yet her Basic never goes off', E.simBasics(t, ib), []);
+    cast(t, IB, 175); cast(t, IB, 160); cast(t, IB, 140); cast(t, IB, 130);
+    eq('Basic: first one 30 s after her first EX (145), then every 30 s', E.simBasics(t, ib).map(x => +x.t.toFixed(2)), [145, 115, 85, 55, 25]);
+    eq('Basic: a regular Striker still counts from the start of the fight', E.simBasics(t, mk).map(x => +x.t.toFixed(1)).slice(0, 2), [154.6, 129.6]);
+    t.casts.length = 0; cast(t, IB, 175); cast(t, IB, 145.5);
+    eq('Basic: due at 145 but her own EX (cast at 145.5, 190 frames) is still playing: it waits for the end of the animation (139.17), and the 30 s restart from there', E.simBasics(t, ib).map(x => +x.t.toFixed(2)), [139.17, 109.17, 79.17, 49.17, 19.17]); }
+  // Basic Skill effects: each Friend gets one by role (Dealer Crit Damage, Tank DEF, Healer Heal Power, Supporter a heal over time), doubled when both have the same role; 25 s with the Flower
+  { const fx = (pair, T = 100, bl = 10) => { const t = team([IB, ...pair, 'Aru', 'Kisaki', 'Nagisa (Swimsuit)'].slice(0, 6)); const d = cast(t, IB, 175); pair.forEach((n, k) => E.opSetFriend(t, d, k, id(n))); return E.friendBasicFx(t, ib, T, bl).map(x => [x.who, x.label, x.ms, x.apply]); };
+    const dealer = fx(['Mika', 'Kokona']);
+    eq('Basic effects: Dealer + Healer: Crit and Heal Power, 15.17% each at Basic Lv 10, 20 s, landing at frame 21', [dealer.map(x => x[0]), dealer.map(x => /^Crit.*15\.17%$/.test(x[1]) ? 'crit' : /^Healing.*15\.17%$/.test(x[1]) ? 'heal' : x[1]), dealer.map(x => x[2]), dealer.map(x => x[3])], [['Mika', 'Kokona'], ['crit', 'heal'], [20000, 20000], [21, 21]]);
+    eq('Basic effects: two Dealers: both doubled (30.34%)', fx(['Mika', 'Maki']).map(x => /Crit.*30\.34%$/.test(x[1])), [true, true]);
+    const ts = fx(['Natsu', 'Kanna (Swimsuit)']);
+    eq('Basic effects: a Tank gets DEF 15.17%, a Supporter a heal over time (14.34% of Healing every 4 s)', [/^DEF.*15\.17%$/.test(ts[0][1]), ts[1][1]], [true, 'Heal over time 14.34% of Healing every 4s']);
+    eq('Basic effects: two Supporters: the doubled heal (28.68%) each', fx(['Kanna (Swimsuit)', 'Hifumi']).map(x => x[1]), ['Heal over time 28.68% of Healing every 4s', 'Heal over time 28.68% of Healing every 4s']);
+    eq('Basic effects: one Friend alone is not doubled; no Friend picked gives nothing', [fx(['Mika']).map(x => x[1].slice(-6)), (() => { const t = team(names); cast(t, IB, 175); return E.friendBasicFx(t, ib, 100, 10).length; })()], [['15.17%'], 0]);
+    eq('Basic effects: the numbers follow the Basic Lv (Lv 1: 7.99%)', fx(['Mika', 'Kokona'], 100, 1).map(x => x[1].slice(-5)), ['7.99%', '7.99%']);
+    // the Flower lengthens it to 25 s: Mika and Kokona have cast three times after the designation by the time of the later Basic
+    { const t = team(names); const d = cast(t, IB, 175); E.opSetFriend(t, d, 0, mi); E.opSetFriend(t, d, 1, ko);
+      cast(t, 'Mika', 170); cast(t, 'Kokona', 160); cast(t, 'Mika', 150);
+      const before = E.friendBasicFx(t, ib, 140, 10).map(x => x.ms); cast(t, 'Kokona', 130); const after = E.friendBasicFx(t, ib, 100, 10).map(x => x.ms);
+      eq('Basic effects: 20 s before the Flower, 25 s once she has it', [before, after], [[20000, 20000], [25000, 25000]]); } }
+  // EX cards: her first EX comes straight back into the same slot (SchaleDB: "immediately redraws the EX Skill"); her later casts go to the back like any card
+  { const { t, c } = build(), cs = E.cardStrips(t), r1 = cs.casts.get(c[0]), r2 = cs.casts.get(c[1]), nm = s => s.hand.map(x => D[x.id].name), qn = s => s.queue.map(i => D[i].name);
+    eq('Ibuki cards: the first EX is redrawn at once (her card stays in its slot, the queue does not move)', [!!r1.again, nm(r1), qn(r1)], [true, [IB, 'Mika', 'Kokona'], ['Maki', 'Kisaki', 'Nagisa (Swimsuit)']]);
+    eq('Ibuki cards: the second cast is not redrawn: Maki takes her slot and she goes to the back', [!!r2.again, nm(r2), qn(r2)], [false, ['Maki', 'Mika', 'Kokona'], ['Kisaki', 'Nagisa (Swimsuit)', IB]]);
+    eq('Ibuki cards: no "may be wrong" mark any more, and the note is the plain redraw note', [r1.redraws, E.REDRAWERS.has(ib), E.cardsNote(r1)[0], /redrawn at once/.test(E.cardsNote(r1)[1])], [false, false, false, true]); } }
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);

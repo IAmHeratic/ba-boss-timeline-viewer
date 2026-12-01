@@ -60,6 +60,9 @@ for i in WANT:
                 # Crowd control (Stunned / Fear / Provoke): the frame it lands on, the chance, and how many ms it lasts at each Basic Lv
                 'cc': [{'icon': e.get('Icon'), 'apply': e.get('ApplyFrame', 0), 'chance': (e.get('Chance') or 10000)/100, 'ms': e.get('Scale')}
                        for e in pub['Effects'] if e['Type'] == 'CrowdControl' and e.get('Scale')]}
+        # Heal over time (Regen): how long it lasts, how often it ticks, the frame it lands on, and the heal at each Basic Lv (Ibuki (Swimsuit)'s Supporter Friend: her two entries are the normal and the doubled heal)
+        rg = [{'ms': e.get('Duration'), 'every': e.get('Period'), 'apply': e.get('ApplyFrame', 0), 'scale': e['Scale']} for e in pub['Effects'] if e['Type'] == 'Regen' and e.get('Scale')]
+        if rg: pubd['regen'] = rg
     # Alternate EX skills (a student whose EX changes after the first use, or by target): their own cost, animation and buffs. Cost[-1] is EX level 5.
     forms = []
     for xs in ex.get('ExtraSkills') or []:
@@ -86,6 +89,6 @@ for i in WANT:
                 regen_fx.append({'slot': slot, 'ms': e.get('Duration'), 'values': e['Value']})
     out[str(i)] = {'public': pubd, 'id': i, 'name': x['Name'], 'exName': en(ex['Name']),
                    'desc': skill_text(ex['Desc'], x), 'params': ex.get('Parameters'),
-                   'squad': x.get('SquadType'), 'regenStat': x.get('RegenCost', 700), 'regenBoost': boost, 'cost': ex['Cost'][-1], 'costs': ex['Cost'], 'school': x.get('School'), 'armor': x.get('ArmorType'), 'bullet': x.get('BulletType'), 'exTarget': ex_target, 'exHeal': ex_heal, 'exHealFrame': ex_heal_frame, 'regenFx': regen_fx, 'forms': forms, 'frames': ex.get('Duration', 90), 'buffs': buffs, 'extend': ext}
+                   'squad': x.get('SquadType'), 'role': x.get('TacticRole'), 'regenStat': x.get('RegenCost', 700), 'regenBoost': boost, 'cost': ex['Cost'][-1], 'costs': ex['Cost'], 'school': x.get('School'), 'armor': x.get('ArmorType'), 'bullet': x.get('BulletType'), 'exTarget': ex_target, 'exHeal': ex_heal, 'exHealFrame': ex_heal_frame, 'regenFx': regen_fx, 'forms': forms, 'frames': ex.get('Duration', 90), 'buffs': buffs, 'extend': ext}
 open('data.js', 'w', encoding='utf8').write('const SCHALE = ' + json.dumps(out, ensure_ascii=False) + ';\n')
 print('ok', len(out))

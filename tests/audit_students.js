@@ -22,7 +22,22 @@ out.info.push(`students in source with EX: ${want.length}, in data.js: ${have.le
   const known = new Set([...E.COPYERS, ...Object.keys(E.INPLACE).map(Number), ...Object.keys(E.GAUGE).map(Number), ...E.REDRAWERS]);
   redraw.filter(k => !known.has(k)).forEach(k => F(k, 'its skill text redraws the EX card but the card strips do not know it (add it to INPLACE if it was recorded, to GAUGE if it follows a gauge, else to REDRAWERS, in index.html)'));
   [...known].filter(k => !redraw.includes(k)).forEach(k => W(k, 'listed in COPYERS / INPLACE / GAUGE / REDRAWERS but no skill text mentions redrawing'));
-  out.info.push(`EX card strips: ${E.COPYERS.size} copy student (Rio), ${Object.keys(E.INPLACE).length} redraw students checked in recordings (Neru School, Aris Armed, Hina Dress), ${Object.keys(E.GAUGE).length} followed through a water gauge (Hanako Swimsuit, from the skill text), ${E.REDRAWERS.size} not checked yet and marked with a warning`); }
+  out.info.push(`EX card strips: ${E.COPYERS.size} copy student (Rio), ${Object.keys(E.INPLACE).length} redraw students that come straight back (Neru School, Aris Armed, Hina Dress from recordings; Ibuki Swimsuit from her skill text, confirmed in game), ${Object.keys(E.GAUGE).length} followed through a water gauge (Hanako Swimsuit, from the skill text), ${E.REDRAWERS.size} not checked yet and marked with a warning`); }
+
+// A3. Ibuki (Swimsuit): the tool hard-codes her Friends rules (index.html: SEASHELL, FRIEND_FX); the numbers it relies on must still be what SchaleDB says
+// (the Flower makes the EX's Crit Damage 1.2x, the Basic Skill's effects are doubled when both Friends share a role, 12 Seashells at 3 each, a 25 s Basic with the Flower, every 30 s after her EX)
+{ const s = src['20060']; if(s && D['20060']){
+  const sk = s.Skills, ex2 = ((sk.Ex.ExtraSkills || [])[0] || {}).Effects || [], pub = sk.Public || {}, near = (a, b, k) => Math.abs(a * k - b) < 0.011;
+  const crit = ex2.find(e => e.Stat === 'CriticalDamageRate_Coefficient');
+  if(!crit || !crit.Value || crit.Value.length < 2 || !crit.Value[0].every((v, i) => near(v, crit.Value[1][i], E.SEASHELL.boost))) F('20060', `the Seashell Flower no longer makes "Which One Should I Pick?" ${E.SEASHELL.boost}x (SEASHELL.boost in index.html)`);
+  (pub.Effects || []).filter(e => e.Value && e.Value.length > 1).forEach(e => { if(!e.Value[0].every((v, i) => near(v, e.Value[1][i], 2))) F('20060', `the doubled ${e.Stat} of her Basic Skill is no longer twice the normal one (friendBasicFx)`); });
+  const rg = (pub.Effects || []).filter(e => e.Type === 'Regen'); if(rg.length !== 2 || !rg[0].Scale.every((v, i) => near(v, rg[1].Scale[i], 2))) F('20060', 'her Basic Skill heal over time is not a normal + doubled pair any more (friendBasicFx)');
+  const txt = (sk.Ex.Desc || '') + (pub.Desc || '');
+  if(!/Every 30s after/.test(pub.Desc || '') || !/up to two allied Strikers/.test(sk.Ex.Desc || '') || !/3 <s:CH0347_Ex_02>/.test(txt) || !/gaining 12/.test(txt) || !/increased to 25s/.test(pub.Desc || '')) F('20060', 'her skill texts changed: re-read the Friends / Seashell / Basic rules (SEASHELL, BASIC_AFTER_EX, FRIEND_FX in index.html)');
+  if(D['20060'].role !== s.TacticRole || !E.SEASHELL || E.SEASHELL.gain !== 3 || E.SEASHELL.flower !== 12 || E.SEASHELL.basicMs.join() !== '20000,25000') F('20060', 'SEASHELL numbers or role in data.js do not match the source');
+  out.info.push('Ibuki (Swimsuit): Friends, Seashells (3 each, 12 = Flower, x1.2), Basic every 30 s after her EX with role effects: numbers match SchaleDB'); } }
+// every student has a role in data.js (the Friends' Basic effects read it)
+{ have.filter(k => src[k] && D[k].role !== src[k].TacticRole).forEach(k => F(k, `role in data.js (${D[k].role}) differs from the source (${src[k].TacticRole})`)); }
 
 // B. per-student sanity
 const TARGETS = new Set(['Self', 'AllyMain', 'Ally', 'AllySupport', 'Enemy', 'AllyAll', '', undefined]);

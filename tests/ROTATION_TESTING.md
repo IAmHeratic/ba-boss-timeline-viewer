@@ -13,7 +13,7 @@ and checks every rule after every single edit. A failure is shrunk to the fewest
 ## What is tested, and how it is tied to the real code
 
 * The page's edit handlers were thin wrappers around inline code. That code now lives in plain functions in `index.html` (`opSetTime`, `opNudgeTime`,
-  `opClearTime`, `opToggleChain`, `opSetWho`, `opRemove`, `opSwapStudent` (hand-written cases in `scenarios.js`, not in the random edits), `opLock`, `opInsert`, `opAddCast`, `opStepCost`, plus `placeByCost`). The handlers call them, and
+  `opClearTime`, `opToggleChain`, `opSetWho`, `opRemove`, `opSwapStudent` and `opSetFriend` (Ibuki (Swimsuit)'s Friends) (hand-written cases in `scenarios.js`, not in the random edits), `opLock`, `opInsert`, `opAddCast`, `opStepCost`, plus `placeByCost`). The handlers call them, and
   the tests call the same functions, loaded out of `index.html` by `tests/load.js` (not a copy).
 * After every edit the planner settles (`applyChains`), exactly as the page's `render()` does.
 
