@@ -96,6 +96,7 @@ body.rotfull #rotcard .rotbox{flex:1 1 auto;min-height:0;max-height:none !import
 .stu .opt{display:flex;align-items:center;gap:6px;white-space:nowrap;margin-top:5px;font-size:12px;color:var(--dim)}
 .stu .opt input[type=checkbox]{width:auto}
 .stu .opt select{padding:1px 4px}
+.stu .swapsel{display:block;margin-top:6px;max-width:100%;font-size:12px;padding:2px 4px}
 .stu .body{min-width:0;flex:1}
 .stu .body b{padding-right:46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stu{min-width:0}
@@ -1292,6 +1293,29 @@ function opSetWho(t, i, who){   // who: a student id, or "copy:<id>" for Rio's c
   delete c.cost; delete c.form;   // an EX-cost override belongs to the student it was set for
 }
 function opRemove(t, i){ t.casts.splice(i, 1); }
+// "Swap" on a student's card: another student of the same row (Striker for Striker, Special for Special) takes the old one's place without losing it. The new student sits where the old one sat in the
+// team and in the starting skills, and every cast, Target and zone list that named the old student names the new one, with the same times, ties, locks and notes (nothing is re-timed). What belongs to the
+// old student alone stays behind: a form chosen on a cast, a typed cost (kept when the two EX cost the same: it is then most likely a cut such as Mari's, which is the slot's and not the student's), the
+// Basic-skill activations added by hand, and the levels / UE / wait settings (the new student keeps her own, or the defaults; the old ones stay in the file, so swapping back finds them).
+function swapPlan(t, oldId, newId){
+  oldId = +oldId; newId = +newId; const a = SCHALE[oldId], b = SCHALE[newId];
+  if(!a || !b || oldId === newId || t.roster.indexOf(oldId) < 0 || t.roster.includes(newId) || a.squad !== b.squad) return null;
+  const mine = t.casts.filter(c => c.who === oldId), costA = baseCost(t, oldId), costB = baseCost(t, newId);
+  return {casts: mine.length, costA, costB, costs: costA === costB ? 0 : mine.filter(c => c.cost != null).length, forms: mine.filter(c => c.form != null).length,
+    acts: (t.acts || []).filter(x => x.who === oldId).length, slot: (t.startOrder || []).indexOf(oldId), targets: t.casts.filter(c => c.target === oldId).length};
+}
+function opSwapStudent(t, oldId, newId){
+  const plan = swapPlan(t, oldId, newId); if(!plan) return null;
+  oldId = +oldId; newId = +newId; const re = id => id === oldId ? newId : id;
+  t.roster[t.roster.indexOf(oldId)] = newId;
+  t.casts.forEach(c => { if(c.target === oldId) c.target = newId;
+    if(c.who !== oldId) return;
+    c.who = newId; delete c.form; if(plan.costA !== plan.costB) delete c.cost; });
+  if(t.acts) t.acts = t.acts.filter(x => x.who !== oldId);
+  if(t.startOrder) t.startOrder = t.startOrder.map(re);
+  (t.events || []).forEach(e => { ['in', 'inside'].forEach(k => { if(Array.isArray(e[k])) e[k] = e[k].map(re); }); (e.spans || []).forEach(s => { if(Array.isArray(s.in)) s.in = s.in.map(re); }); });
+  winCache.ok = false; return plan;
+}
 function opLock(t, i){ const c = t.casts[i]; if(c.lock) delete c.lock; else c.lock = true; }
 // Arrow keys in a cost box: the next whole cost up or down (0.1 with Shift). 8.99 on the table is a 9: the next step is 10 (or 8), not 9.99.
 const stepWant = (cur, up, fine) => { const base = Math.abs(cur - Math.round(cur)) <= 0.02 ? Math.round(cur) : cur; return +(base + (up ? 1 : -1) * (fine ? 0.1 : 1)).toFixed(2); };
@@ -1566,8 +1590,9 @@ ${note}`});
       + (d.public ? `<label>Basic Lv <input type="number" min="1" max="10" data-lv="basic" data-id="${id}" value="${L.basic}"></label>` : '')
       + (d.regenBoost ? `<label title="Sub Skill: raises every ally's cost recovery. 0 = locked.">Sub Lv <input type="number" min="0" max="10" data-lv="sub" data-id="${id}" value="${L.sub}"></label>` : '') + `</div>`;
     const more = d.public && d.public.interval ? `<details><summary>more</summary><label class="opt">basic skill extra wait <input type="number" step="0.5" min="0" data-wait="${id}" value="${tset(t).wait[id]||0}" style="width:50px"> s</label></details>` : '';
+    const swapSel = `<select class="swapsel" data-swap="${id}" title="Swap ${d.name} for another ${d.squad === 'Main' ? 'Striker' : 'Special'}. The new student takes this place in the team and in the starting skills, and every cast (same times and ties) and Target that named ${d.name} now names her. Levels and UE are the new student's own; you are asked before anything changes."><option value="">Swap for...</option>${optsBy(d.squad, new Set(t.roster))}</select>`;
     return `<div class="stu" draggable="true" data-id="${id}" title="${d.exName}: ${effects}"><div class="tools"><button data-rm="${id}" title="Remove from team">&#10005;</button></div>`
-      + `<img src="https://schaledb.com/images/student/icon/${id}.webp" onerror="this.style.visibility='hidden'" draggable="false"><div class="body"><b>${d.name}</b><small>${d.exName} &middot; cost ${d.cost}</small><div class="types">${typeBadges(d)}</div>${lv}${ueSel}${ext}${more}<button type="button" class="btn skbtn" data-skills="${id}" title="Read ${d.name}'s skills, as SchaleDB shows them">Skills</button></div></div>`;
+      + `<img src="https://schaledb.com/images/student/icon/${id}.webp" onerror="this.style.visibility='hidden'" draggable="false"><div class="body"><b>${d.name}</b><small>${d.exName} &middot; cost ${d.cost}</small><div class="types">${typeBadges(d)}</div>${lv}${ueSel}${ext}${more}<button type="button" class="btn skbtn" data-skills="${id}" title="Read ${d.name}'s skills, as SchaleDB shows them">Skills</button>${swapSel}</div></div>`;
   };
   const fillRow = (sq, max, rowSel, countSel, addSel, label) => {
     const ids = t.roster.filter(id=>SCHALE[id].squad===sq);
@@ -1605,6 +1630,17 @@ ${note}`});
     const id = +b.dataset.rm, n = t.casts.filter(c=>c.who===id).length;
     if(n && !confirm(SCHALE[id].name+' has '+n+' cast(s) in the rotation. Remove the student and those casts?')) return;
     t.roster = t.roster.filter(x=>x!==id); t.casts = t.casts.filter(c=>c.who!==id); if(t.acts) t.acts = t.acts.filter(a=>a.who!==id); t.casts.forEach(c => { if(c.target === id) delete c.target; }); save(); render(); });
+  document.querySelectorAll('[data-swap]').forEach(sel => sel.onchange = () => {
+    const oldId = +sel.dataset.swap, newId = +sel.value; sel.value = ''; if(!newId) return;
+    const p = swapPlan(t, oldId, newId); if(!p){ alert('That swap is not possible: the new student must be in the same row and not already in the team.'); return; }
+    const A = SCHALE[oldId].name, B = SCHALE[newId].name, s = (n, w, pl) => n + ' ' + w + (n === 1 ? '' : (pl || 's'));
+    const msg = [`Swap ${A} for ${B}?`, '',
+      `${B} takes ${A}'s place in the team${p.slot >= 0 ? ' and as starting skill #' + (p.slot + 1) : ''}. ${s(p.casts, 'cast')} in the rotation now ${p.casts === 1 ? 'belongs' : 'belong'} to ${B}, at the same times and with the same ties` + (p.targets ? `, and ${s(p.targets, 'Target box', 'es')} that named ${A} name ${B}` : '') + '.',
+      p.costA !== p.costB ? `${B}'s EX costs ${p.costB} and ${A}'s ${p.costA}: the casts keep their times, so some may no longer be affordable there (Re-time by cost fixes that).` : '',
+      p.costs ? `${s(p.costs, 'typed cost')} cleared (set for ${A}).` : '', p.forms ? `${s(p.forms, 'chosen form')} cleared.` : '', p.acts ? `${s(p.acts, 'Basic-skill activation')} of ${A} removed.` : '',
+      `Levels and UE are ${B}'s own: check her card afterwards.`].filter((x, k) => x || k === 1).join('\n');
+    if(!confirm(msg)) return;
+    opSwapStudent(t, oldId, newId); save(); render(); });
   // drag and drop to reorder within a row
   let dragId = null;
   document.querySelectorAll('.roster .stu').forEach(el=>{
@@ -2049,7 +2085,7 @@ $('.tl-wrap').addEventListener('wheel', e=>{
   });
 })();
 // new team builder
-const optsBy = sq => Object.values(SCHALE).filter(d=>d.squad===sq).sort((a,b)=>a.name.localeCompare(b.name)).map(d=>`<option value="${d.id}">${d.name}</option>`).join('');
+const optsBy = (sq, skip) => Object.values(SCHALE).filter(d=>d.squad===sq && !(skip && skip.has(+d.id))).sort((a,b)=>a.name.localeCompare(b.name)).map(d=>`<option value="${d.id}">${d.name}</option>`).join('');
 const studentOpts = Object.values(SCHALE).sort((a,b)=>a.name.localeCompare(b.name)).map(d=>`<option value="${d.id}">${d.name}</option>`).join('');
 function buildSlots(){
   $('#bslots').innerHTML = [0,1,2,3,4,5].map(i=>`<select data-slot="${i}"><option value="">(none)</option>${studentOpts}</select>`).join('');

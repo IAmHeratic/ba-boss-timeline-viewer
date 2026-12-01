@@ -686,4 +686,36 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('every wave has one: no more suggestions', E.blockGuess(t), null); }
 }
 
+// Swap on a student's card: the new student keeps the old one's place in the roster and the starting skills, and her casts (times, ties, locks, notes, Targets); what is the old student's alone stays behind
+{ const names = ['Mika', 'Akane', 'Kokona', 'Maki', 'Nagisa (Swimsuit)', 'Kisaki'], ak = id('Akane'), ka = id('Kanna (Swimsuit)'), mi = id('Mika');
+  const build = () => { const t = team(names); t.startOrder = names.slice(0, 5).map(id);
+    const c1 = { t: 150, who: ak, cb: 10, id: 'a1', cost: 2, form: 0, tag: 'first' }, c2 = { t: 140, who: mi, id: 'm1', target: ak, after: 'a1' }, c3 = { t: 120, who: ak, id: 'a2', lock: true, cost: 1 }, c4 = { t: 100, who: id('Kokona'), id: 'k1', target: ak };
+    t.casts.push(c1, c2, c3, c4); t.acts = [{ who: ak, t: 160 }, { who: mi, t: 150 }];
+    t.events = [{ id: 'e1', type: 'entity', ent: 'Blocked EX', t: 100, spans: [{ f: 100, to: 50, in: [ak, mi] }] }]; return { t, c1, c2, c3, c4 }; };
+  let { t, c1, c2, c3, c4 } = build(); const before = t.casts.map(c => [c.t, c.id, c.after, c.cb, c.lock, c.tag]), plan = E.opSwapStudent(t, ak, ka);
+  eq('swap: the new student sits where the old one sat (same index in the roster)', t.roster, [id('Mika'), ka, id('Kokona'), id('Maki'), id('Nagisa (Swimsuit)'), id('Kisaki')]);
+  eq('swap: the starting skills keep the slot (2nd)', t.startOrder, [id('Mika'), ka, id('Kokona'), id('Maki'), id('Nagisa (Swimsuit)')]);
+  eq('swap: her casts are the new student\'s, and no cast of the old one is left', [c1.who === ka, c3.who === ka, t.casts.filter(c => c.who === ak).length], [true, true, 0]);
+  eq('swap: times, ties, planned cost, locks and notes did not change', t.casts.map(c => [c.t, c.id, c.after, c.cb, c.lock, c.tag]), before);
+  eq('swap: Target boxes that named the old student name the new one', [c2.target, c4.target], [ka, ka]);
+  eq('swap: a zone list with the old student now lists the new one', t.events[0].spans[0].in, [ka, mi]);
+  eq('swap: both EX cost 2, so the typed costs stay, and the chosen form goes', [c1.cost, c3.cost, c1.form], [2, 1, undefined]);
+  eq('swap: the Basic-skill activations of the old student are removed, the others stay', t.acts, [{ who: mi, t: 150 }]);
+  eq('swap: the plan reports what it did', plan, { casts: 2, costA: 2, costB: 2, costs: 0, forms: 1, acts: 1, slot: 1, targets: 2 });
+  eq('swap: the old student can be swapped back in, and the roster and the slot return', (() => { E.opSwapStudent(t, ka, ak); return [t.roster[1] === ak, t.startOrder[1] === ak]; })(), [true, true]);
+  // refusals
+  ({ t } = build());
+  eq('swap: not for a student already in the team, nor across rows (Striker for Special), nor for oneself, nor for someone not in the team', [E.opSwapStudent(t, ak, mi), E.opSwapStudent(t, ak, id('Kisaki')), E.opSwapStudent(t, ak, ak), E.opSwapStudent(t, ka, id('Aru'))], [null, null, null, null]);
+  eq('swap: a refused swap changes nothing', [t.roster.includes(ak), t.casts.every(c => c.who !== ka), t.casts.length], [true, true, 4]);
+  // a different cost: typed costs were set for the old student and go
+  ({ t, c1, c3 } = build()); const hoshi = id('Hoshino (Swimsuit)'); const p2 = E.opSwapStudent(t, ak, hoshi);
+  eq('swap: when the two EX cost differently the typed costs are cleared (and the plan says so)', [c1.cost, c3.cost, p2.costA, p2.costB, p2.costs], [undefined, undefined, 2, 5, 2]);
+  eq('swap: the casts still keep their times', [c1.t, c3.t], [150, 120]);
+  // no starting skills set, no acts, no events: nothing to carry, nothing breaks
+  t = team(names); t.casts.push({ t: 150, who: ak, id: 'x' }); delete t.events;
+  eq('swap: a team without starting skills, activations or events swaps fine', [!!E.opSwapStudent(t, ak, ka), t.casts[0].who === ka, t.startOrder], [true, true, undefined]);
+  // a Special for a Special
+  t = team(names); t.casts.push({ t: 150, who: id('Kisaki'), id: 'k' }); const rei = id('Reisa (Magical)');
+  eq('swap: Special for Special keeps the place', [!!E.opSwapStudent(t, id('Kisaki'), rei), t.roster[5] === rei, t.casts[0].who === rei], [true, true, true]); }
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);
