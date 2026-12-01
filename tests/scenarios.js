@@ -718,4 +718,16 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
   t = team(names); t.casts.push({ t: 150, who: id('Kisaki'), id: 'k' }); const rei = id('Reisa (Magical)');
   eq('swap: Special for Special keeps the place', [!!E.opSwapStudent(t, id('Kisaki'), rei), t.roster[5] === rei, t.casts[0].who === rei], [true, true, true]); }
 
+// Chain on a row always places it afresh: a row chained earlier (while no Cost Overload was on it) is not left where the planner remembers it
+{ const mi = id('Mika'), na = id('Nagisa (Swimsuit)'), names = ['Mika', 'Kanna (Swimsuit)', 'Kokona', 'Maki', 'Nagisa (Swimsuit)', 'Kisaki'];
+  const build = () => { const t = team(names); t.startCost = 10;
+    t.casts.push({ t: 176, who: na, id: 'n1', target: mi, lock: true }, { t: 172, who: id('Maki'), id: 'x1', lock: true }, { t: 168, who: id('Kisaki'), id: 'k1', target: mi, lock: true }, { t: 164, who: id('Kokona'), id: 'x2', target: mi, lock: true }, { t: 100, who: mi, id: 'm1', cb: 6 });
+    return { t, nag: t.casts[0], mika: t.casts[4], settle: () => { E.winCache.ok = false; E.applyChains(t); } }; };
+  { const { t, mika, settle } = build(); settle(); E.opToggleChain(t, 4); settle(); var fresh = mika.t; }   // chained for the first time with the overload already on Mika
+  { const { t, nag, mika, settle } = build(); settle(); delete nag.target; settle();
+    E.opToggleChain(t, 4); settle(); const waited = mika.t;                      // no overload on Mika: it waits for the full 6
+    nag.target = mi; settle(); E.opToggleChain(t, 4); settle(); E.opToggleChain(t, 4); settle();   // the overload is on her now; Chain off and on again
+    eq('chain: with the Overload on Mika a cost-6 cast chained behind the row above goes where the bar shows 1, not 6 (the first time)', [fresh > waited + 3, fresh > 160], [true, true]);
+    eq('chain: ... and chaining it again after the Overload was set gives the same moment (it is not left where it waited for 6)', [mika.t, waited > 150 && waited < 160], [fresh, true]); } }
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);

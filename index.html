@@ -1284,7 +1284,7 @@ function opNudgeTime(t, i, d){ const c = t.casts[i]; delete c.after; delete c.cb
 function opToggleChain(t, i){
   const c = t.casts[i], order = [...t.casts.keys()].sort((a, b) => t.casts[b].t - t.casts[a].t), n = order.indexOf(i);
   if(c.after){ delete c.after; c.cb = +Math.max(0, costAt(t, -1, c.t, castsExcept(t, i))).toFixed(2); }   // untied: it stays where it is, placed by the cost it sees there (not turned into a time you set by hand)
-  else if(n > 0){ c.after = cid(t.casts[order[n-1]]); delete c.cb; }
+  else if(n > 0){ c.after = cid(t.casts[order[n-1]]); delete c.cb; chSig.delete(c); chEnv.delete(c); }   // turning Chain on is a request to place the row afresh: forget where it was placed before (that placement may predate a Cost Overload or a cost cut that is on it now), or "nothing changed" would leave it there
   t.estimated = false;
 }
 function opSetWho(t, i, who){   // who: a student id, or "copy:<id>" for Rio's copy of that student's EX
