@@ -723,12 +723,34 @@ const ENTITY = {
   'Red Relic': {color:'#c9453b', action:'heal', tip:'Holy Light (red). Normal to Extreme: healing it to 100% interrupts Hieronymus’s current skill and fills his groggy gauge, and gives 4 students +2500 Cost Recovery for 1 s. Lunatic: appears after 9,000,000 total damage; each heal gives 5 charges of Cost Recovery, and a 5 s groggy only if his ATG skill is in use. Cost effects not modelled yet.'},
   'Left Pillar': {action:'none', regen:-400, area:true, inDefault:true, defDur:10, tip:'Pillar of Power: immortal, cannot be attacked. When it is at full HP it hits the team and lowers their Cost Recovery by 400 for 10 s (that pulse is what this marker is).'},
   'Right Pillar': {action:'attack', tip:'Pillar of Foundation: destroying it makes Yesod’s Right Hand take 1000% more damage (stacks twice).'},
+  // Not a thing on the field but an effect, put on the timeline the same way (see EXTRA_THINGS). Yesod's EX is blocked when the zone lit at the moment it lands is the right one; the ally Strikers then get Cost Recovery +100%
+  // until Yesod's next EX. Measured on a Yesod Torment clear (2026-11-29, 3 blocked EX, 4 Strikers + Kisaki's Sub +20.3%): 0.501 +- 0.009 per second before, 0.771 +- 0.011 during = +0.271 +- 0.014. That is +100% of each
+  // Striker's own 700 (4 x 700 / 10,000 = +0.28), added to Kisaki's percentage, NOT multiplied by it (that would give +0.337, 6 standard errors away); the Specials do not get it. strikerRegen: flat points per Striker.
+  'Blocked EX': {color:'#d9a441', action:'none', strikerRegen:700, tip:'Yesod’s EX was blocked: the zone that is lit when it lands is the right one. Until Yesod’s next EX every ally Striker has Cost Recovery +100%, which is +700 each: +0.07 cost per second per Striker, +0.28 with four (Specials get nothing, and Kisaki’s Sub skill does not multiply it). Measured on a Yesod Torment recording: +0.271 ± 0.014 per second. "Appears" is when the EX lands: about 35.8 s after the first lanterns appear for the Red slam (the Blue one was not seen) and 34.6 s for Rebuilt Foundation (the add button suggests 35.2 s). "Leaves at" is when Yesod’s next EX starts, about 0.5 s after its first lanterns appear; blank = to the end of the fight.'},
   // Geburah. The heater is on the field the whole fight; what matters for cost is its Overload (output at 100% until it drops under 30%): every ally gets +500 Cost Recovery. Add one time span per Overload.
   'Heater': {color:'#e8833a', action:'heal', regen:500, area:true, everyone:true, defStart:true, single:true,
     zone:{add:'+ Add an Overload', from:'Clock time the Overload starts (heat output reaches 100%)', to:'Clock time it ends (output falls under 30%)', fromPh:'from the start', toPh:'to the end', who:'Gets the Overload bonus: every ally counts, toggle one off if it is not in the unit', on:'gets the +500 Cost Recovery', off:'does not get it'},
     tip:'Field Response: Heater Operation / Overload. Its output is its HP and drops over time: 30-70% heals every ally except it (10,000 / 6 s), over 70% heals 16,000 / 6 s and cuts damage taken 25%. At 100% it overloads: all allies +500 Cost Recovery, ATK +30%, Crit Damage +60% until the output falls under 30%. Only EX skills can target it (a healing EX restores its output: pick the Heater in that student’s Target box in the Rotation table) and it cannot be shielded. Add one "Overload" span for each time it overloads. The +500 Cost Recovery is what the cost graph uses: how much a heal raises its output, and so when it overloads, is not modelled.'},
   'Ice Pillar': {color:'#7fd3f0', action:'attack', tip:'Pillars of Severity: appears after Water Amidst Fire, Fire Amidst Water. Immortal for 2.5 s, then a shield of 400% of its max HP for up to 20 s; if it is still there after 20 s it takes 70% of its max HP. While it stands: all allies DEF -45%, healing received capped to 1 and 30% ATK damage every 4 s. Destroying it: heater healing +100% and allies’ healing +200% for 20 s. It is destroyed at once when Geburah enters phase 2. Normal attacks and Basic skills cannot target it: aim an EX at it with the Hit box in the Rotation table and its bar ends there. No Cost Recovery effect.'}
 };
+// What the "Things on the field" list offers for a boss: its enemies that have an ENTITY entry, plus the effects that are not enemies (Yesod's blocked EX).
+const EXTRA_THINGS = {13: ['Blocked EX']};
+const thingsOf = (b, bd) => bd ? bd.enemies.map(en => en.name).filter(nm => ENTITY[nm]).filter((nm, k, a) => a.indexOf(nm) === k).concat(b && EXTRA_THINGS[b.id] || []) : [];
+// Where the next Blocked EX goes, worked out from the lantern waves already on the timeline (Yesod summons its lanterns when an EX starts; the EX lands about 35 s later and is followed by the next one
+// about 62.7 s after it started). Recording of the Torment clear, after the first lantern of the wave appeared: the Red slam landed 35.6-36.1 s later (the first wave 33.6-36.0 s, EX type not checked), Rebuilt Foundation
+// 34.4-34.8 s (the Blue slam was not seen); the boost ended 0.3-0.8 s after the first lantern of the next wave appeared, about when its last one did. Returns {t, dur} for the first wave that has no Blocked EX yet (dur: until the next wave's last lantern, none for the last wave), or null.
+const BLOCK_LAND = 35.2, BLOCK_END = 0.15;
+function blockGuess(t){
+  const lan = evOf(t).filter(e => e.type === 'entity' && /Lantern$/.test(e.ent)).map(e => e.t).sort((a, b) => b - a), waves = [];
+  lan.forEach(x => { const w = waves[waves.length - 1]; if(w && w.last - x <= 5) w.last = x; else waves.push({first: x, last: x}); });   // lanterns within 5 s of each other are one wave
+  const have = evOf(t).filter(e => e.type === 'entity' && e.ent === 'Blocked EX').map(e => e.t);
+  for(let i = 0; i < waves.length; i++){
+    const at = +(waves[i].first - BLOCK_LAND).toFixed(2); if(at <= 0) continue;
+    if(have.some(x => x <= waves[i].first - 25 && x >= waves[i].first - 45)) continue;
+    const nx = waves[i + 1]; return {t: at, dur: nx && nx.last - BLOCK_END < at ? +(at - (nx.last - BLOCK_END)).toFixed(2) : null};
+  }
+  return null;
+}
 // ---- Skill texts (Team tab > Skills): SchaleDB's own wording and markup, drawn the way the site draws them ----
 // skills.js (made by gen_skills.py) is loaded the first time a student's skills are opened. A description holds <?1> (a number that depends on the skill level), <b:ATK> / <d:DEF> /
 // <c:Stun> / <s:..> (a buff, debuff, crowd control or status tag, drawn with its icon), <kb:1> (a knockback distance) and plain <b>..</b>.
@@ -899,6 +921,8 @@ function castWindows(t, casts){
         const sp = spansOf(ev), list = sp.length ? sp : (def.inDefault ? [{}] : []);
         list.forEach(x => { const from = x.f != null ? Math.min(ev.t, x.f) : ev.t, to = x.to != null ? Math.max(low, x.to) : low, n = insideIds(t, x, def.everyone).length;
           if(from > to && n) w.push({a:from, b:to, extra:def.regen*n/10000*(1 + boost), name}); }); }
+      if(def.strikerRegen){ const n = units.filter(id => SCHALE[id].squad === 'Main').length, low = ev.dur > 0 ? ev.t - ev.dur : 0;   // Yesod's blocked EX: +700 for each Striker, no Sub-skill multiplier (see ENTITY)
+        if(n && ev.t > low) w.push({a:ev.t, b:low, extra:def.strikerRegen*n/10000, name}); }
       if(def.kill && def.kill.gain && k) w.push({a:k.at, b:k.at - 0.01, extra:def.kill.gain*units.length/0.01, name:name + ' destroyed'}); }); }
   [...casts].sort((a, b) => b.t - a.t).forEach(c => {
     const d = SCHALE[c.who], n = ord[c.who] = (ord[c.who] || 0) + 1;
@@ -1786,7 +1810,7 @@ function renderBoss(t){
     end:['Fight End','When the boss dies: everything after it on the timeline is greyed out.'],
     note:['Note','Any marker of your own, for example "use Ui here".']};
   const SKP = bd ? bd.skills.filter(sk=>sk.type!=='Passive') : [];
-  const ENTS = bd ? bd.enemies.filter(en => ENTITY[en.name]).filter((en, k, a) => a.findIndex(z => z.name === en.name) === k) : [];
+  const ENTS = thingsOf(b, bd).map(name => ({name}));
   $('#evadd').innerHTML = '<div style="width:100%"><b style="color:var(--dim)">Add event</b></div><div class="evcards" style="width:100%">'
     + ['groggy','phase','end','note'].concat(bd ? [] : ['skill']).map(k=>`<button class="btn evcard ${k}" data-add="${k}"><b>+ ${EVINFO[k][0]}</b><small>${EVINFO[k][1]}</small></button>`).join('') + '</div>'
     + (ENTS.length ? `<div style="width:100%;margin-top:6px"><b style="color:var(--dim)">Things on the field</b> <small style="color:var(--dim)">place one where it appears, set how long it lives and who destroys it</small></div><div class="evcards" style="width:100%">${ENTS.map(en => `<button class="btn evcard entity" data-addent="${esc(en.name)}" ${ENTITY[en.name].single && evOf(t).some(e => e.type === 'entity' && e.ent === en.name) ? 'disabled title="There is only one on the field: it is already on the timeline"' : ''}><b>+ ${esc(en.name)}</b><small>${esc(ENTITY[en.name].tip)}</small></button>`).join('')}</div>` : '')
@@ -1834,7 +1858,9 @@ ${esc(full)}"` : ''}>${esc(first)}${more ? ' <span class="mr">&hellip; click for
   }));
   document.querySelectorAll('[data-addent]').forEach(btn=>btn.onclick = ()=>upd(()=>{
     const es = evOf(t), nm = btn.dataset.addent, def = ENTITY[nm], tt = es.length ? Math.max(0, Math.min(...es.map(x=>x.t)) - 10) : Math.max(0, TOTAL - 60);
-    const ev = {id:rid(), type:'entity', ent:nm, t:def.defStart ? TOTAL : +tt.toFixed(2), label:nm}; if(def.defDur) ev.dur = def.defDur; es.push(ev);   // defStart: it is there from the first second (the heater)
+    const ev = {id:rid(), type:'entity', ent:nm, t:def.defStart ? TOTAL : +tt.toFixed(2), label:nm}; if(def.defDur) ev.dur = def.defDur;   // defStart: it is there from the first second (the heater)
+    if(def.strikerRegen){ const g = blockGuess(t); if(g){ ev.t = g.t; if(g.dur) ev.dur = g.dur; } }   // Blocked EX: placed after the next lantern wave on the timeline
+    es.push(ev);
   }));
   // zone spans: older single-span saves are converted to the list the first time one is edited
   const spansFor = e => { if(!Array.isArray(e.spans)){ e.spans = spansOf(e).map(x => ({f:x.f, to:x.to, in:x.in})); delete e.inFrom; delete e.inTo; delete e.inside; } return e.spans; };

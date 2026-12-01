@@ -649,4 +649,41 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     cast(t, 'Seia', 230); cast(t, 'Mika', 226); cast(t, 'Aru (Dress)', 222); const h1 = cast(t, HS, 218), h2 = cast(t, HS, 217.9);
     eq('Hanako with 120% in the gauge is redrawn at once, but the redrawn card is only there half a second after her press', [E.drawnAt(t, id(HS), 217.9, h2), E.drawWait(t, h2), E.ownBusy(t, h2, 217.9) <= +(218 - E.DRAW_DELAY).toFixed(3)], [218, 218, true]); } }
 
+// Yesod's blocked EX: the ally Strikers get Cost Recovery +100% until Yesod's next EX. Measured on a recording of a Yesod Torment clear (3 blocked EX, 4 Strikers, Kisaki's Sub +20.3%):
+// 0.501 +- 0.009 per second before, 0.771 +- 0.011 during, so +0.271 +- 0.014 = 4 x 700 / 10,000, added to Kisaki's percentage and not multiplied by it (that would be +0.337, 6 standard errors away).
+{ const near = (x, y) => Math.abs(x - y) < 1e-6, y = E.BOSSES.find(b => b.path === 'yesod'), geb = E.BOSSES.find(b => b.path === 'geburah'), dy = y.diffs[y.diffs.length - 1];
+  const cost = (t, T) => { E.winCache.ok = false; return E.costAt(t, -1, T, E.castsExcept(t, -1), undefined, E.allWindows(t, t.casts)); };
+  const strikers = t => t.roster.slice(0, 6).filter(i => D[i].squad === 'Main').length;
+  eq('Yesod offers the Blocked EX in "Things on the field", next to its lanterns and pillars', ['Blue Lantern', 'Red Lantern', 'Left Pillar', 'Right Pillar', 'Blocked EX'].every(n => E.thingsOf(y, dy).includes(n)), true);
+  eq('no other boss offers it', E.thingsOf(geb, geb.diffs[geb.diffs.length - 1]).includes('Blocked EX'), false);
+  t = team(['Mika (Swimsuit)', 'Hanako (Swimsuit)', 'Wakamo', 'Mari (Pop Idol)', 'Kisaki', 'Reisa (Magical)']); E.setTotal(270);
+  t.boss = { raid: y.id, diff: dy.k, terrain: y.terrains[0] };
+  const base = n => cost(t, n); const b266 = base(266), b262 = base(262), b258 = base(258), per = n => 700 * n / 10000;
+  eq('the team has 4 Strikers and 2 Specials', strikers(t), 4);
+  t.events = [{ id: 'b', type: 'entity', ent: 'Blocked EX', t: 268, dur: 6 }];
+  eq('a Blocked EX adds +700 Cost Recovery for each of the 4 Strikers: +0.28 per second, not multiplied by Kisaki\'s Sub skill (2 s in)', near(cost(t, 266) - b266, per(4) * 2), true);
+  eq('... 6 s in, where it ends', near(cost(t, 262) - b262, per(4) * 6), true);
+  eq('... and after it ended nothing more is added', near(cost(t, 258) - b258, per(4) * 6), true);
+  eq('the Sub-skill multiplier is not applied (it would be 20.3% more)', cost(t, 262) - b262 < per(4) * 6 * 1.01, true);
+  delete t.events[0].dur;
+  eq('with no "leaves at" it lasts to the end of the fight', E.allWindows(t, t.casts).some(w => w.a === 268 && w.b === 0 && near(w.extra, per(4))), true);
+  t = team(['Mika (Swimsuit)', 'Hanako (Swimsuit)', 'Wakamo', 'Kisaki', 'Reisa (Magical)', 'Rio']); E.setTotal(270); t.boss = { raid: y.id, diff: dy.k, terrain: y.terrains[0] };
+  { const b = cost(t, 262), n = strikers(t); t.events = [{ id: 'b', type: 'entity', ent: 'Blocked EX', t: 268, dur: 6 }];
+    eq('a team with fewer Strikers gets less: ' + n + ' Strikers = ' + per(n) + ' per second', [n < 4, near(cost(t, 262) - b, per(n) * 6)], [true, true]); }
+  // where the add button puts it: after the next lantern wave on the timeline
+  t = team(['Mika (Swimsuit)', 'Hanako (Swimsuit)', 'Wakamo', 'Mari (Pop Idol)', 'Kisaki', 'Reisa (Magical)']); E.setTotal(270); t.boss = { raid: y.id, diff: dy.k, terrain: y.terrains[0] };
+  eq('no lanterns on the timeline: no suggestion', E.blockGuess(t), null);
+  t.events = [259.867, 259.667, 259.553, 197.167, 197, 196.8, 134.466, 134.3, 134.133].map((tm, k) => ({ id: 'l' + k, type: 'entity', ent: k % 2 ? 'Red Lantern' : 'Blue Lantern', t: tm }));
+  { const g1 = E.blockGuess(t), at1 = 259.867 - E.BLOCK_LAND;
+    eq('first wave: it lands 35.2 s after the first lantern appears and lasts until the next wave\'s last lantern appeared (less 0.15 s)', [Math.abs(g1.t - at1) < 0.006, Math.abs(g1.dur - (at1 - (196.8 - E.BLOCK_END))) < 0.011], [true, true]);
+    t.events.push({ id: 'b1', type: 'entity', ent: 'Blocked EX', t: g1.t, dur: g1.dur });
+    const g2 = E.blockGuess(t), at2 = 197.167 - E.BLOCK_LAND;
+    eq('then the next wave', [Math.abs(g2.t - at2) < 0.006, Math.abs(g2.dur - (at2 - (134.133 - E.BLOCK_END))) < 0.011], [true, true]);
+    t.events.push({ id: 'b2', type: 'entity', ent: 'Blocked EX', t: g2.t, dur: g2.dur });
+    const g3 = E.blockGuess(t);
+    eq('the last wave has no next EX: it lasts to the end of the fight', [Math.abs(g3.t - (134.466 - E.BLOCK_LAND)) < 0.006, g3.dur], [true, null]);
+    t.events.push({ id: 'b3', type: 'entity', ent: 'Blocked EX', t: g3.t });
+    eq('every wave has one: no more suggestions', E.blockGuess(t), null); }
+}
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);
