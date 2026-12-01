@@ -96,6 +96,7 @@ body.rotfull #rotcard .rotbox{flex:1 1 auto;min-height:0;max-height:none !import
 .stu .opt{display:flex;align-items:center;gap:6px;white-space:nowrap;margin-top:5px;font-size:12px;color:var(--dim)}
 .stu .opt input[type=checkbox]{width:auto}
 .stu .opt select{padding:1px 4px}
+.star{width:14px;height:14px;flex:none}
 .stu .swapsel{display:block;margin-top:6px;max-width:100%;font-size:12px;padding:2px 4px}
 .stu .body{min-width:0;flex:1}
 .stu .body b{padding-right:46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -329,7 +330,7 @@ header .btn,header select{padding:4px 12px}
     <div class="rotbox" id="rotbox"><table id="rot"></table></div>
   </div>
   <div class="card" id="teamcard"><h2>Team</h2>
-    <div class="row" style="margin-bottom:12px"><label>Name <input type="text" id="tname" style="width:220px"></label><button class="btn" id="delteam">Delete team</button>
+    <div class="row" style="margin-bottom:12px"><label>Name <input type="text" id="tname" style="width:220px"></label><button class="btn" id="delteam">Delete team</button><button class="btn" id="copyteam" title="Copy the team as text (Strikers, Specials, UE levels and the starting skills, in the order shown here) to paste elsewhere">Copy team as text</button>
       <small style="color:var(--dim)">Drag a card onto another in the same row to reorder.</small></div>
     <div class="rowhead"><b>Strikers <span id="nstr"></span></b><select id="addstr"></select><button class="btn" id="addstrbtn">Add</button></div>
     <div class="roster" id="rosterStr"></div>
@@ -363,6 +364,10 @@ let TOTAL = 180, BATTLE0 = 179.6, COST0 = 178.02;   // set from the team's time 
 // Unique Equipment (UE) per student, set per team, by level (30 / 40 / 50 / 60). Lv 40 unlocks the '+' passive (Buff Retention for the students
 // that have one). Lv 60 on a Special raises the max cost by 0.5 (two Specials give 11). Sources: Game8 JP, kamigame, bluearchive.wiki (see MECHANICS.md).
 const UELEVELS = [0, 30, 40, 50, 60];
+const STARLEVELS = [0, 1, 2, 3, 4, 5];
+// The two star icons of the game's display settings: yellow for a student's star level, blue for her unique equipment (UE).
+const starIcon = kind => { const [f, s] = kind === 'blue' ? ['#6ccbf2', '#2f8fd0'] : ['#f7c948', '#d98b1c'];
+  return `<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,1.8 15.1,8.5 22.4,9.4 17,14.4 18.5,21.7 12,18 5.5,21.7 7,14.4 1.6,9.4 8.9,8.5" fill="${f}" stroke="${s}" stroke-width="1.6" stroke-linejoin="round"/></svg>`; };
 // Which students aim their EX at one ally (a buff, Cost Overload, a cost reduction): the Target box shows for these.
 // Who an EX can be aimed at: Strikers only (Specials are not on the field), except the Specials that put something on the field themselves: Himari (Armed) on her wheelchair, Reisa (Magical)'s summon.
 const FIELD_SPECIALS = new Set([20054, 20051]);
@@ -382,6 +387,16 @@ function dropCarry(t){
 }
 const tset = t => (t.set = t.set || {lv:{}, ext:{}, ue:{}, wait:{}});
 const ueOf = (t,id) => (tset(t).ue||(tset(t).ue={}))[id] || 0;
+// The student's own (yellow) star level, 1 to 5; 0 = not set. Reference only: it changes no timing.
+// Unique Equipment only comes after the 5th star, so a student with a UE level is always 5 stars (also in teams saved before stars existed).
+const starOf = (t,id) => Math.max((tset(t).star || {})[id] || 0, ueOf(t,id) > 0 ? 5 : 0);
+// The 5th star is what gives a student her unique equipment, at its first level (UE30): choosing 5 stars with no UE sets UE30 (a higher UE stays),
+// and choosing fewer than 5 stars (or "not set") takes the UE away, since she has none below 5 stars.
+const UE_FIRST = 30;
+const setStar = (t, id, v) => { v = +v || 0; const S = tset(t); S.star = S.star || {}; S.ue = S.ue || {}; if(v > 0) S.star[id] = v; else delete S.star[id];
+  if(v >= 5 && !S.ue[id]) S.ue[id] = UE_FIRST; else if(v < 5) S.ue[id] = 0; };
+// Choosing a UE level makes the student 5 stars; the 5 stays if the UE is taken away again.
+const setUe = (t, id, v) => { const S = tset(t); S.ue = S.ue || {}; S.ue[id] = +v || 0; if(S.ue[id] > 0){ S.star = S.star || {}; S.star[id] = 5; } };
 const capOf = t => 10 + t.roster.reduce((a,id)=>a + ((SCHALE[id].squad==='Support' && ueOf(t,id)>=60) ? 0.5 : 0), 0);
 const STEP = px => px>=150 ? 0.01 : px>=50 ? 0.05 : 0.1;   // drag / snap resolution (seconds)
 let state = JSON.parse(localStorage.getItem(KEY) || 'null') || fresh();
@@ -420,6 +435,13 @@ const OUTFIT = {'Swimsuit':'S.','Dress':'D.','Armed':'A.','New Year':'NY','Hot S
 { const by = {}; Object.values(SCHALE).forEach(d => (by[d.name] = by[d.name] || []).push(d)); Object.values(by).filter(a => a.length > 1).forEach(a => a.forEach(d => { d.name = d.name.replace(/\)$/, ' · ' + d.exName + ')'); })); }
 const shortName = n => { const m = n.match(/^(.*?)\s*\(([^)]*)\)$/); if(!m) return n; const [o, ...x] = m[2].split(' · '); return OUTFIT[o] ? OUTFIT[o] + ' ' + m[1] + (x.length ? ' · ' + x.join(' · ') : '') : n; };
 const sname = id => shortName(SCHALE[id].name);
+// The team as plain text to paste elsewhere, in the order of the Team tab: Strikers, a blank line, Specials, a blank line, then the starting skills.
+// "C. Hare UE40"; a student without UE but with a star level set is "Hikari 4★" (UE means 5 stars already, so it is not repeated); neither is just her name.
+function teamText(t){
+  const row = sq => t.roster.filter(id => SCHALE[id].squad === sq).map(id => sname(id) + (ueOf(t, id) > 0 ? ' UE' + ueOf(t, id) : starOf(t, id) > 0 ? ' ' + starOf(t, id) + '★' : ''));
+  const start = (t.startOrder || []).filter(id => id && t.roster.includes(id)).map(sname);
+  return [row('Main'), row('Support'), start.length ? ['Starting Skills: ' + start.join(' | ')] : []].filter(a => a.length).map(a => a.join('\n')).join('\n\n');
+}
 // Attack / defense type badges (same colours as the boss info): Explosive red, Piercing yellow, Mystic blue, Sonic purple; Light red, Heavy yellow, Special blue, Elastic purple
 const TARM = {HeavyArmor:['Heavy','#c08a2b'], LightArmor:['Light','#b4403f'], Unarmed:['Special','#3a82c4'], ElasticArmor:['Elastic','#8a5fc7'], CompositeArmor:['Composite','#4f9b6b'], Normal:['Normal','#77808f']};
 const TATK = {Explosion:['Explosive','#b4403f'], Pierce:['Piercing','#c08a2b'], Mystic:['Mystic','#3a82c4'], Sonic:['Sonic','#8a5fc7'], Chemical:['Chemical','#4f9b6b'], Normal:['Normal','#77808f']};
@@ -1658,7 +1680,8 @@ ${note}`});
     const d = SCHALE[id], L = levelOf(id);
     const effects = d.buffs.map(b=>`${buffLabel(b.stat,b.target,b.values)}${b.stat==='CostOverload'||b.stat==='Summon'?'':' '+Math.abs(pickv(b.values, L.ex))/100+'%'}, ${b.ms/1000}s`).join(' | ') || 'no timed buff';
     const ue = ueOf(t,id);
-    const ueSel = `<label class="opt" title="Unique Equipment level. It is saved with the team for reference for every student. It changes the timing only where the tool models it: Lv 40 unlocks the + passive (Buff Retention for students that have one), and Lv 60 on a Special adds 0.5 max cost.">UE <select data-ue="${id}">${UELEVELS.map(v=>`<option value="${v}" ${ue===v?'selected':''}>${v ? 'Lv ' + v : 'none'}</option>`).join('')}</select></label>`;
+    const starSel = `<label class="opt" title="The student's star level (the yellow stars). It is saved with the team for reference and shows in Copy team as text. It changes no timing. Unique Equipment only comes with the 5th star: choosing a UE level sets this to 5, choosing 5 stars gives her UE30 if she has none, and choosing fewer than 5 sets her UE to none.">${starIcon('yellow')} Star <select data-star="${id}">${STARLEVELS.map(v=>`<option value="${v}" ${starOf(t,id)===v?'selected':''}>${v ? v + ' ★' : 'not set'}</option>`).join('')}</select></label>`;
+    const ueSel = `<label class="opt" title="Unique Equipment level (the blue stars). It is saved with the team for reference for every student. It changes the timing only where the tool models it: Lv 40 unlocks the + passive (Buff Retention for students that have one), and Lv 60 on a Special adds 0.5 max cost.">${starIcon('blue')} UE <select data-ue="${id}">${UELEVELS.map(v=>`<option value="${v}" ${ue===v?'selected':''}>${v ? 'Lv ' + v : 'none'}</option>`).join('')}</select></label>`;
     const ext = (d.extend && ue>=40) ? `<label class="opt">Buff Retention <select data-ext="${id}">${d.extend.values.map((v,k)=>`<option value="${v/100}" ${(+(tset(t).ext[id] ?? 19))===v/100?'selected':''}>${v/100}%</option>`).join('')}</select></label>` : '';
     const lv = `<div class="lvls"><label>EX Lv <input type="number" min="1" max="5" data-lv="ex" data-id="${id}" value="${L.ex}"></label>`
       + (d.public ? `<label>Basic Lv <input type="number" min="1" max="10" data-lv="basic" data-id="${id}" value="${L.basic}"></label>` : '')
@@ -1666,7 +1689,7 @@ ${note}`});
     const more = d.public && d.public.interval ? `<details><summary>more</summary><label class="opt">basic skill extra wait <input type="number" step="0.5" min="0" data-wait="${id}" value="${tset(t).wait[id]||0}" style="width:50px"> s</label></details>` : '';
     const swapSel = `<select class="swapsel" data-swap="${id}" title="Swap ${d.name} for another ${d.squad === 'Main' ? 'Striker' : 'Special'}. The new student takes this place in the team and in the starting skills, and every cast (same times and ties) and Target that named ${d.name} now names her. Levels and UE are the new student's own; you are asked before anything changes."><option value="">Swap for...</option>${optsBy(d.squad, new Set(t.roster))}</select>`;
     return `<div class="stu" draggable="true" data-id="${id}" title="${d.exName}: ${effects}"><div class="tools"><button data-rm="${id}" title="Remove from team">&#10005;</button></div>`
-      + `<img src="https://schaledb.com/images/student/icon/${id}.webp" onerror="this.style.visibility='hidden'" draggable="false"><div class="body"><b>${d.name}</b><small>${d.exName} &middot; cost ${d.cost}</small><div class="types">${typeBadges(d)}</div>${lv}${ueSel}${ext}${more}<button type="button" class="btn skbtn" data-skills="${id}" title="Read ${d.name}'s skills, as SchaleDB shows them">Skills</button>${swapSel}</div></div>`;
+      + `<img src="https://schaledb.com/images/student/icon/${id}.webp" onerror="this.style.visibility='hidden'" draggable="false"><div class="body"><b>${d.name}</b><small>${d.exName} &middot; cost ${d.cost}</small><div class="types">${typeBadges(d)}</div>${lv}${starSel}${ueSel}${ext}${more}<button type="button" class="btn skbtn" data-skills="${id}" title="Read ${d.name}'s skills, as SchaleDB shows them">Skills</button>${swapSel}</div></div>`;
   };
   const fillRow = (sq, max, rowSel, countSel, addSel, label) => {
     const ids = t.roster.filter(id=>SCHALE[id].squad===sq);
@@ -1698,7 +1721,8 @@ ${note}`});
   $('#addstrbtn').disabled = t.roster.filter(id=>SCHALE[id].squad==='Main').length >= 4;
   $('#addspcbtn').disabled = t.roster.filter(id=>SCHALE[id].squad!=='Main').length >= 2;
   document.querySelectorAll('[data-lv]').forEach(i=>i.onchange=()=>{ const id=i.dataset.id; const S = tset(t); S.lv[id] = Object.assign({}, S.lv[id], {[i.dataset.lv]: +i.value}); save(); render(); });
-  document.querySelectorAll('[data-ue]').forEach(i=>i.onchange=()=>{ tset(t).ue[i.dataset.ue] = +i.value; save(); render(); });
+  document.querySelectorAll('[data-ue]').forEach(i=>i.onchange=()=>{ setUe(t, i.dataset.ue, i.value); save(); render(); });
+  document.querySelectorAll('[data-star]').forEach(i=>i.onchange=()=>{ setStar(t, i.dataset.star, i.value); save(); render(); });
   document.querySelectorAll('[data-skills]').forEach(b => b.onclick = () => openSkills(+b.dataset.skills));
   document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{
     const id = +b.dataset.rm, n = t.casts.filter(c=>c.who===id).length;
@@ -2226,6 +2250,16 @@ function addCast(who){
   const box = $('#rotbox'); box.scrollTop = box.scrollHeight;     // show the new row
 }
 $('#delteam').onclick = ()=>{ if(state.teams.length<2){alert('Keep at least one team.');return;} if(confirm('Delete team "'+team().name+'"?')){state.teams.splice(state.team,1);state.team=0;save();render();} };
+$('#copyteam').onclick = async () => {
+  const text = teamText(team());
+  try { await navigator.clipboard.writeText(text); }
+  catch(e){   // no clipboard permission (or an insecure page): the old way through a hidden text box
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.append(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch(e2){} ta.remove();
+    if(!ok){ flash('Could not copy to the clipboard'); return; }
+  }
+  flash('Copied the team as text');
+};
 $('#reset').onclick = ()=>{ if(confirm('Discard all teams on screen and reload the bundled rotations?\n\nYour saved file is NOT changed. Ctrl+Z brings the teams back until you reload the page, and the next Save will ask where to save instead of reusing the old file.')){ state = fresh(); if(typeof forgetFile === 'function') forgetFile(); save(); render(); } };
 // Small dialog built from DOM nodes (team names are text, never HTML).
 function dialog(title, body, okLabel, onOk){

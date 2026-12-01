@@ -829,4 +829,68 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('Ibuki cards: the second cast is not redrawn: Maki takes her slot and she goes to the back', [!!r2.again, nm(r2), qn(r2)], [false, ['Maki', 'Mika', 'Kokona'], ['Kisaki', 'Nagisa (Swimsuit)', IB]]);
     eq('Ibuki cards: no "may be wrong" mark any more, and the note is the plain redraw note', [r1.redraws, E.REDRAWERS.has(ib), E.cardsNote(r1)[0], /redrawn at once/.test(E.cardsNote(r1)[1])], [false, false, false, true]); } }
 
+// ---- Copy team as text ----
+{ const names = ['Hare (Camp)', 'Kanna (Swimsuit)', 'Mika (Swimsuit)', 'Maki', 'Nagisa (Swimsuit)', 'Kisaki'], tt = team(names);
+  const ue = { 'Hare (Camp)': 40, 'Kanna (Swimsuit)': 40, 'Mika (Swimsuit)': 50, 'Maki': 60, 'Nagisa (Swimsuit)': 50, 'Kisaki': 60 };
+  Object.entries(ue).forEach(([n, v]) => { tt.set.ue[id(n)] = v; });
+  tt.startOrder = ['Nagisa (Swimsuit)', 'Kanna (Swimsuit)', 'Hare (Camp)', 'Mika (Swimsuit)', 'Kisaki'].map(id);
+  const want = 'C. Hare UE40\nS. Kanna UE40\nS. Mika UE50\nMaki UE60\n\nS. Nagisa UE50\nKisaki UE60\n\nStarting Skills: S. Nagisa | S. Kanna | C. Hare | S. Mika | Kisaki';
+  eq('team text: the example team, exactly as the user wrote it', E.teamText(tt), want);
+  // the order follows the roster (the order of the cards in the Team tab), not the order the students were added
+  tt.roster = [id('Maki'), id('Mika (Swimsuit)'), id('Hare (Camp)'), id('Kanna (Swimsuit)'), id('Kisaki'), id('Nagisa (Swimsuit)')];
+  eq('team text: Strikers and Specials follow the cards (dragged order)', E.teamText(tt).split('\n\n').slice(0, 2).join('|'), 'Maki UE60\nS. Mika UE50\nC. Hare UE40\nS. Kanna UE40|Kisaki UE60\nS. Nagisa UE50');
+  // no UE: just the name; no starting skills: no such line and no stray blank lines
+  tt.set.ue = {}; delete tt.startOrder;
+  eq('team text: no UE and no starting skills', E.teamText(tt), 'Maki\nS. Mika\nC. Hare\nS. Kanna\n\nKisaki\nS. Nagisa');
+  // a starting skill naming someone who left the team is dropped; a team with no Specials has no blank block
+  const t1 = team(['Maki', 'Mika (Swimsuit)']); t1.startOrder = [id('Maki'), id('Kisaki'), id('Mika (Swimsuit)'), 0, 0];
+  eq('team text: only Strikers, a stale starting skill dropped', E.teamText(t1), 'Maki\nS. Mika\n\nStarting Skills: Maki | S. Mika');
+  eq('team text: an empty team is empty', E.teamText(team([])), '');
+  // star level (the yellow stars): reference only, shown as "4★", before the UE
+  { const ts = team(['Hikari', 'Maki', 'Kisaki']), H = id('Hikari'), M = id('Maki'), K = id('Kisaki');
+    eq('star: not set by default', [E.starOf(ts, H), E.starOf(ts, M)], [0, 0]);
+    E.setStar(ts, H, 4); E.setStar(ts, M, '5'); ts.set.ue[M] = 60;
+    eq('star: set from a box value (a string) and read back as a number', [E.starOf(ts, H), E.starOf(ts, M), E.starOf(ts, K)], [4, 5, 0]);
+    eq('team text: star on its own, UE (which already means 5 stars, so no star is repeated), neither', E.teamText(ts), 'Hikari 4★\nMaki UE60\n\nKisaki');
+    E.setStar(ts, H, 0);
+    eq('star: choosing "not set" removes it again', [E.starOf(ts, H), Object.keys(ts.set.star)], [0, [String(M)]]);
+    // UE needs the 5th star: choosing a UE level makes the student 5 stars, and choosing fewer stars takes the UE away
+    { const tu = team(['Hikari', 'Maki']), HH = id('Hikari'), MM = id('Maki');
+      E.setStar(tu, HH, 3); E.setUe(tu, HH, 30);
+      eq('UE: choosing UE30 on a 3-star student makes her 5 stars', [E.starOf(tu, HH), tu.set.ue[HH]], [5, 30]);
+      E.setStar(tu, HH, 5);
+      eq('UE: choosing 5 stars on a student who has UE30 changes nothing', [E.starOf(tu, HH), tu.set.ue[HH]], [5, 30]);
+      E.setUe(tu, HH, 50); E.setStar(tu, HH, 5);
+      eq('UE: choosing 5 stars on a student who has UE50 keeps UE50', [E.starOf(tu, HH), tu.set.ue[HH]], [5, 50]);
+      E.setStar(tu, HH, 4);
+      eq('UE: choosing 4 stars on a student with UE takes the UE away (UE none) and she reads 4 stars', [E.starOf(tu, HH), E.ueOf(tu, HH), E.teamText(tu).split('\n')[0]], [4, 0, 'Hikari 4★']);
+      E.setUe(tu, HH, 40); E.setStar(tu, HH, 0);
+      eq('UE: choosing "not set" on a student with UE takes the UE away and she reads not set', [E.starOf(tu, HH), E.ueOf(tu, HH), E.teamText(tu).split('\n')[0]], [0, 0, 'Hikari']);
+      E.setStar(tu, HH, 2); E.setUe(tu, HH, 30);
+      eq('UE: and a UE chosen afterwards makes her 5 stars again', [E.starOf(tu, HH), E.ueOf(tu, HH)], [5, 30]);
+      E.setUe(tu, HH, 60);
+      eq('UE: raising the UE level keeps her at 5 stars', [E.starOf(tu, HH), tu.set.ue[HH]], [5, 60]);
+      E.setUe(tu, HH, 0);
+      eq('UE: taking the UE away leaves the 5 stars (a star is not lost); the star can then be changed', [E.starOf(tu, HH), (E.setStar(tu, HH, 4), E.starOf(tu, HH))], [5, 4]);
+      eq('UE: a student with no star and no UE is not set; setting UE on her sets 5 and copies as UE', [E.starOf(tu, MM), (E.setUe(tu, MM, 40), E.starOf(tu, MM)), E.teamText(tu)], [0, 5, 'Hikari 4★\nMaki UE40']);
+      // the 5th star gives the unique equipment at its first level
+      { const t5 = team(['Hikari', 'Maki', 'Kisaki']), h = id('Hikari'), m = id('Maki'), k = id('Kisaki');
+        eq('5 stars: choosing 5 with no UE sets UE30 (and the text says UE30)', [(E.setStar(t5, h, 5), E.starOf(t5, h)), E.ueOf(t5, h), E.teamText(t5).split('\n')[0]], [5, 30, 'Hikari UE30']);
+        E.setStar(t5, m, 4);
+        eq('5 stars: 4 stars and below leave the UE alone (none)', [E.starOf(t5, m), E.ueOf(t5, m)], [4, 0]);
+        E.setStar(t5, m, 5);
+        eq('5 stars: going from 4 to 5 gives UE30', [E.starOf(t5, m), E.ueOf(t5, m)], [5, 30]);
+        E.setUe(t5, k, 50); E.setStar(t5, k, 5);
+        eq('5 stars: a UE she already has stays (UE50 is not lowered to 30)', [E.starOf(t5, k), E.ueOf(t5, k)], [5, 50]);
+        E.setUe(t5, h, 0);
+        eq('5 stars: UE set back to none keeps the 5 stars; picking 5 again gives UE30 again', [E.starOf(t5, h), E.ueOf(t5, h), (E.setStar(t5, h, 5), E.ueOf(t5, h))], [5, 0, 30]);
+        E.setUe(t5, h, 0);
+        eq('5 stars: choosing "not set" (or 3) never creates a UE', [(E.setStar(t5, h, 0), E.ueOf(t5, h)), (E.setStar(t5, h, 3), E.ueOf(t5, h))], [0, 0]); }
+      const old = team(['Maki']); old.set.ue[id('Maki')] = 40; delete old.set.star;
+      eq('UE: a team saved before stars existed (UE set, no star table) reads 5 stars', E.starOf(old, id('Maki')), 5); }
+    eq('star: a team made before stars existed (no star table) reads as not set and copies as before', (() => { const o = team(['Maki']); delete o.set.star; return [E.starOf(o, id('Maki')), E.teamText(o)]; })(), [0, 'Maki']);
+    eq('star: levels offered are not set, then 1 to 5', E.STARLEVELS, [0, 1, 2, 3, 4, 5]);
+    eq('star icons: yellow and blue differ, both are svg', [/^<svg/.test(E.starIcon('yellow')), E.starIcon('yellow') !== E.starIcon('blue'), /#6ccbf2/.test(E.starIcon('blue'))], [true, true, true]); }
+}
+
 console.log(bad ? `\n${bad} scenario(s) failed` : '\nALL SCENARIOS PASS'); process.exit(bad ? 1 : 0);
