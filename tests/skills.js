@@ -45,12 +45,21 @@ eq('hits tooltip of the meteorite: one hit that ignores cover', E.skillHitsTip(s
   eq('a skill whose cost changes with level colours it (cost box has the type class)', /class="cost ba-col-pierce"/.test(E.skillCardHtml({ ...skill('Mika', 'Ex'), c: [6, 6, 6, 6, 5] }, 5, rec('Mika'), 'Pierce', false)), true); }
 eq('a plain card keeps the cost uncoloured when it does not change', /class="cost "/.test(E.skillCardHtml(skill('Mika', 'Ex'), 5, rec('Mika'), 'Pierce', false)), true);
 
-// 3b. the window reads every skill at the level set on the student's card (read-only: no sliders)
+// 3b. the window reads every skill at the level set on the student's card (the four sliders on the card)
 { const r = rec('Mika'), kis = rec('Kisaki'), all = ['Public', 'Passive', 'ExtraPassive'];
   const lv = (d, L) => E.skillLevelsFor(d, L);
-  eq('which card level each kind of skill reads at: EX from EX Lv, Basic and Enhanced from Basic Lv, Sub from Basic Lv when the card has no Sub box', lv(D[id('Mika')], { ex: 3, basic: 7, sub: 10 }), { Ex: 3, Public: 7, Passive: 7, ExtraPassive: 7 });
-  eq('a student whose card has a Sub Lv box reads the Sub Skill at it', lv(D[id('Kisaki')], { ex: 5, basic: 10, sub: 4 }), { Ex: 5, Public: 10, Passive: 10, ExtraPassive: 4 });
-  eq('Sub Lv 0 (locked) is shown at Lv 1', lv(D[id('Kisaki')], { ex: 5, basic: 10, sub: 0 }).ExtraPassive, 1);
+  eq('which card level each kind of skill reads at: EX from EX, Basic from Basic, Enhanced from Enhanced, Sub from Sub (every student has all four sliders)', lv(D[id('Mika')], { ex: 3, basic: 7, passive: 5, sub: 4 }), { Ex: 3, Public: 7, Passive: 5, ExtraPassive: 4 });
+  eq('all four default to max, and the Enhanced level is its own (not Basic)', [E.levelOf(id('Mika')), lv(D[id('Kanoe')], Object.assign({}, E.levelOf(id('Kanoe')), { basic: 7 }))], [{ ex: 5, basic: 10, passive: 10, sub: 10 }, { Ex: 5, Public: 7, Passive: 10, ExtraPassive: 10 }]);
+  { const ctl = { Public: { key: 'basic', min: 1, max: 10, val: 7 }, Passive: { key: 'passive', min: 1, max: 10, val: 10 }, ExtraPassive: { key: 'sub', min: 0, max: 10, val: 0 } };
+    const withSl = E.skillPanelHtml(r, all, { Public: 7, Passive: 10, ExtraPassive: 1 }, ctl), without = E.skillPanelHtml(r, all, { Public: 7, Passive: 10, ExtraPassive: 1 });
+    eq('the window: one slider per skill (Basic, Enhanced, Sub), each at its own value, none without ctl', [(withSl.match(/data-sklv="/g) || []).length, /data-sklv="basic"[^>]*>/.test(withSl) && /value="7" data-sklv="basic"/.test(withSl), /value="0" data-sklv="sub"/.test(withSl), /<b>locked<\/b>/.test(withSl), /<b>Lv 7<\/b>/.test(withSl), without.includes('data-sklv')], [3, true, true, true, true, false]);
+    eq('the window: the EX card gets an EX slider (1 to 5)', /min="1" max="5" step="1" value="3" data-sklv="ex"/.test(E.skillPanelHtml(r, ['Ex'], { Ex: 3 }, { Ex: { key: 'ex', min: 1, max: 5, val: 3 } })), true);
+    eq('a Normal Attack has no level, so no slider', E.skillPanelHtml(r, ['Normal'], 1, { Normal: { key: 'x', min: 1, max: 2, val: 1 } }).includes('data-sklv'), false); }
+  { const tt = { set: { lv: { 1: { basic: 4 } }, ext: {}, ue: {}, wait: {} } };
+    E.setSkillLv(tt, 1, 'sub', '6'); E.setSkillLv(tt, 2, 'ex', 3);
+    eq('setSkillLv: sets one level (a number), keeps the others, and works for a student with none saved yet', [tt.set.lv[1], tt.set.lv[2]], [{ basic: 4, sub: 6 }, { ex: 3 }]);
+    eq('lvLabel: Sub 0 reads locked, else "Lv n"', [E.lvLabel('sub', 0), E.lvLabel('sub', '0'), E.lvLabel('sub', 4), E.lvLabel('basic', 0)], ['locked', 'locked', 'Lv 4', 'Lv 0']); }
+  eq('Sub Lv 0 (locked) is shown at Lv 1', lv(D[id('Kisaki')], { ex: 5, basic: 10, passive: 10, sub: 0 }).ExtraPassive, 1);
   const txt = (types, l) => plain(E.skillPanelHtml(r, types, l));
   eq('EX Lv 1 reads 810%, EX Lv 5 reads 1540%', [txt(['Ex'], 1).includes('810%'), txt(['Ex'], 5).includes('1540%'), txt(['Ex'], 1).includes('1540%')], [true, true, false]);
   eq('EX panel shows the cost line', txt(['Ex'], 5).includes('EX Skill') && txt(['Ex'], 5).includes('COST: 6'), true);
@@ -88,7 +97,9 @@ eq('Kurumi\'s Iron Defense is a related skill of her EX, as on the site (it is t
 eq('every buff tag used in a text has its name, type and tooltip', Object.entries(DB.buffs).filter(([k, v]) => !v[0] || !v[1] || !v[2]).map(x => x[0]), []);
 eq('and every tag in the texts is in that table', (() => { const miss = new Set(); const scan = s => { for (const m of (s.d || '').matchAll(/<([bdcs]):(\w+)/g)) { const id = { b: 'Buff', d: 'Debuff', c: 'CC', s: 'Special' }[m[1]] + '_' + m[2]; if (!DB.buffs[id]) miss.add(id); } (s.x || []).forEach(scan); }; Object.values(DB.students).forEach(r => r.s.forEach(scan)); return [...miss]; })(), []);
 eq('knockback distances are numbers (7 skills use <kb:n>)', (() => { const out = []; Object.keys(DB.students).forEach(k => DB.students[k].s.forEach(s => { if (/<kb:/.test(s.d)) out.push(plain(E.skillTextHtml(s, 5, 'Pierce')).includes('NaN') || /<kb/.test(E.skillTextHtml(s, 5, 'Pierce'))); })); return out.length >= 7 ? out.every(x => x === false) : out; })(), true);
-eq('the Skills window is in index.html (button on the card, the window, the loader), is for reference only (no sliders or other controls in it) and nothing is left of an in-card or section version', (h => ['data-skills=', 'id="skillwin"', "s.src = 'skills.js", 'openSkills'].every(x => h.includes(x)) && !h.includes('data-sklv') && !h.includes('skLevelRow') && !h.includes('sk-level') && !h.includes('class="sks"') && !h.includes('skillsec'))(read('index.html')), true);
+eq('the Skills window is in index.html (button on the card, the window, the loader), holds the level sliders (data-sklv), and the student card has none of its own any more (data-lv)', (h => ['data-skills=', 'id="skillwin"', "s.src = 'skills.js", 'openSkills'].every(x => h.includes(x)) && h.includes('data-sklv') && !h.includes('data-lv=') && !h.includes('skLevelRow') && !h.includes('sk-level') && !h.includes('class="sks"') && !h.includes('skillsec'))(read('index.html')), true);
+
+eq('no browser confirm() / alert() / prompt() box is left in index.html (our own ask() / tell() are used)', (h => !/(^|[^.\w])(confirm|alert|prompt)\(/.test(h.split('\n').map(l => l.replace(/\/\/[^\r\n]*/, '')).join('\n')))(read('index.html')), true);
 
 console.log(bad ? `\n${bad} SKILL CHECK(S) FAILED` : '\nALL SKILL CHECKS PASS');
 process.exit(bad ? 1 : 0);

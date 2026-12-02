@@ -829,6 +829,25 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('Ibuki cards: the second cast is not redrawn: Maki takes her slot and she goes to the back', [!!r2.again, nm(r2), qn(r2)], [false, ['Maki', 'Mika', 'Kokona'], ['Kisaki', 'Nagisa (Swimsuit)', IB]]);
     eq('Ibuki cards: no "may be wrong" mark any more, and the note is the plain redraw note', [r1.redraws, E.REDRAWERS.has(ib), E.cardsNote(r1)[0], /redrawn at once/.test(E.cardsNote(r1)[1])], [false, false, false, true]); } }
 
+// ---- The Swap box text: short lines ----
+{ const full = { casts: 5, targets: 10, costA: 6, costB: 4, costs: 0, forms: 0, acts: 0, slot: 4 };
+  eq('swap text: moved, starting slot, cost warning, "her own" note, in that order, short names', E.swapSummary(full, 'Hoshino (Armed · Targeted Breakthrough)', 'Aris (Armed)'),
+    ['Moves to Aris, with the same times and ties: 5 casts and 10 Target boxes.', 'Aris takes starting skill #5.',
+     { text: "Aris's EX costs 4 (Hoshino's: 6), so some casts may no longer be affordable. Re-time by cost fixes that.", warn: true }, { text: "Aris's levels, star and UE are her own.", dim: true }]);
+  eq('swap text: a quiet swap is two short lines (no slot, same cost, nothing cleared, no casts)', E.swapSummary({ casts: 0, targets: 0, costA: 4, costB: 4, costs: 0, forms: 0, acts: 0, slot: -1 }, 'Maki', 'Mika'),
+    ['Nothing in the rotation changes.', { text: "Mika's levels, star and UE are her own.", dim: true }]);
+  eq('swap text: what is cleared is one line, singular and plural', E.swapSummary({ casts: 1, targets: 0, costA: 4, costB: 4, costs: 2, forms: 1, acts: 1, slot: -1 }, 'Maki', 'Mika')[1], 'Cleared: 2 typed costs, 1 chosen form, 1 Basic-skill activation.');
+  eq('swap text: two outfits of one student keep their full names so they can be told apart', E.swapSummary({ casts: 1, targets: 0, costA: 4, costB: 4, costs: 0, forms: 0, acts: 0, slot: -1 }, 'Hoshino (Armed)', 'Hoshino (Swimsuit)')[0], 'Moves to Hoshino (Swimsuit), with the same times and ties: 1 cast.'); }
+
+// ---- Skill level sliders: every student has EX, Basic, Enhanced and Sub, all at max by default ----
+{ const tk = team(['Kanoe', 'Maki', 'Mika', 'Hare (Camp)']), K = id('Kanoe'), flat = () => +(E.regenInfo(tk).flat * 10000).toFixed(1);
+  eq('levels: every skill is at max by default', E.levelOf(K), { ex: 5, basic: 10, passive: 10, sub: 10 });
+  eq('Kanoe\'s Sub Lv 10 gives her +342 cost recovery (the in-game text at max)', flat(), 342);
+  tk.set.lv[K] = { sub: 7 }; eq('her Sub Lv 7 gives +288', flat(), 288);
+  tk.set.lv[K] = { basic: 3, passive: 1 }; eq('Basic and Enhanced levels do not touch her Sub (still +342)', flat(), 342);
+  tk.set.lv[K] = {}; tk.roster.push(id('Haruna')); eq('one other Heavy Armor Striker in the team: +427 at Sub Lv 10', flat(), 427);
+  tk.set.lv[K] = { sub: 0 }; eq('Sub locked (0): nothing', flat(), 0); }
+
 // ---- Copy team as text ----
 { const names = ['Hare (Camp)', 'Kanna (Swimsuit)', 'Mika (Swimsuit)', 'Maki', 'Nagisa (Swimsuit)', 'Kisaki'], tt = team(names);
   const ue = { 'Hare (Camp)': 40, 'Kanna (Swimsuit)': 40, 'Mika (Swimsuit)': 50, 'Maki': 60, 'Nagisa (Swimsuit)': 50, 'Kisaki': 60 };
