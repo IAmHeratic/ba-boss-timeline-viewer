@@ -457,7 +457,7 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
   // popups: a skill text with double quotes (Neru's "This'll Hurt, Y'know") cut a popup short when it was put into the data-tip attribute unescaped; every data-tip built from a value must escape quotes
   { const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8'), bare = [...html.matchAll(/data-tip="\$\{([^}]*)\}/g)].map(m => m[1]).filter(x => !/replace\(\/"\/g|esc\(/.test(x));
     eq('every data-tip in index.html escapes double quotes', bare, []); }
-  eq('every student whose skill text redraws the EX card is either recorded or marked', [...E.COPYERS].length + Object.keys(E.INPLACE).length + Object.keys(E.GAUGE).length + [...E.REDRAWERS].length, 10); }
+  eq('every student whose skill text redraws the EX card is either recorded or marked', [...E.COPYERS].length + Object.keys(E.INPLACE).length + Object.keys(E.GAUGE).length + Object.keys(E.PASSIVE_EX).length + [...E.REDRAWERS].length, 10); }
 
 // Hanako (Swimsuit)'s water gauge: "Filling Up" charges it 40% per EX an ally uses (up to 200%); her EX with a full charge uses it up and is redrawn at once
 { const HS = 'Hanako (Swimsuit)', th = team([HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki', 'Rio']); th.startOrder = [HS, 'Seia', 'Mika', 'Aru (Dress)', 'Kisaki'].map(id);
@@ -828,6 +828,46 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
     eq('Ibuki cards: the first EX is redrawn at once (her card stays in its slot, the queue does not move)', [!!r1.again, nm(r1), qn(r1)], [true, [IB, 'Mika', 'Kokona'], ['Maki', 'Kisaki', 'Nagisa (Swimsuit)']]);
     eq('Ibuki cards: the second cast is not redrawn: Maki takes her slot and she goes to the back', [!!r2.again, nm(r2), qn(r2)], [false, ['Maki', 'Mika', 'Kokona'], ['Kisaki', 'Nagisa (Swimsuit)', IB]]);
     eq('Ibuki cards: no "may be wrong" mark any more, and the note is the plain redraw note', [r1.redraws, E.REDRAWERS.has(ib), E.cardsNote(r1)[0], /redrawn at once/.test(E.cardsNote(r1)[1])], [false, false, false, true]); } }
+
+// ---- Mika (Swimsuit): her passive, the rising cost of Night's Falling Star and her card ----
+{ const MK = 'Mika (Swimsuit)', mk = id(MK), SR = 0, RELAX = 1, STAR = 2;
+  eq('Mika: the three forms are where the passive rules expect them', D[mk].forms.map(f => f.name), ['Silent Resolve', 'Relax a Little', "Night's Falling Star"]);
+  const run = (plan, team_ = [MK, 'Aru']) => { const t = team(team_), cs = plan.map(([x, f]) => { const c = cast(t, MK, x); if (f !== undefined) c.form = f; return c; }); return [t, cs, cs.map(c => E.spendOf(t, c))]; };
+  eq('Mika: with no form picked she fires Night\'s Falling Star at cost 4 (the main EX only switches)', (() => { const [t, c, sp] = run([[170]]); return [E.formIdx(t, c[0]), sp]; })(), [STAR, [4]]);
+  eq('Mika: in the passive the Star costs 4, 4, 6, 6 and then 10', run([[170, SR], [168], [166], [164], [162], [160], [158]])[2], [2, 4, 4, 6, 6, 10, 10]);
+  eq('Mika: the 30 s run out (from the cast): the Star is 4 again, also exactly at the end', run([[170, SR], [168], [166], [140]])[2], [2, 4, 4, 4]);
+  eq('Mika: still inside just before the end, the third Star costs 6', run([[170, SR], [168], [166], [140.1]])[2], [2, 4, 4, 6]);
+  eq('Mika: Relax a Little ends the passive (0), and the next one starts counting again', run([[170, SR], [168], [166], [164, RELAX], [162], [160], [158], [150, SR], [148], [146], [144]])[2], [2, 4, 4, 0, 4, 4, 4, 2, 4, 4, 6]);
+  eq('Mika: a cost typed by hand still wins', (() => { const [t, c] = run([[170, SR], [168], [166], [164]]); c[3].cost = 3; return E.spendOf(t, c[3]); })(), 3);
+  // cards: Silent Resolve and the Stars inside the passive stay in the slot, Relax and a Star outside it go to the back
+  const six = [MK, 'Aru', 'Seia', 'Kisaki', 'Kokona', 'Maki'];
+  const cards = plan => { const t = team(six); t.startOrder = six.slice(0, 5).map(id); const cs = plan.map(([who, x, f]) => { const c = cast(t, who, x); if (f !== undefined) c.form = f; return c; }), st = E.cardStrips(t); return cs.map(c => st.casts.get(c)); };
+  const hand = r => r.hand.map(s => D[s.id].name);
+  { const r = cards([[MK, 170, SR], [MK, 168], [MK, 166, RELAX], [MK, 100]]);
+    eq('Mika cards: Silent Resolve and a Star in the passive come straight back', [r[0].again, hand(r[0]), r[1].again, hand(r[1])], [true, [MK, 'Aru', 'Seia'], true, [MK, 'Aru', 'Seia']]);
+    eq('Mika cards: Relax a Little sends her to the back, and her card is then not in the hand', [!!r[2].again, hand(r[2]), r[3].mode], [false, ['Kisaki', 'Aru', 'Seia'], 'missing']);
+    eq('Mika cards: no "may be wrong" mark any more', [r.some(x => x.redraws), E.REDRAWERS.has(mk)], [false, false]); }
+  eq('Mika cards: a Star with no passive goes to the back like any card', (() => { const r = cards([[MK, 170]]); return [!!r[0].again, hand(r[0])]; })(), [false, ['Kisaki', 'Aru', 'Seia']]);
+  { const r = cards([[MK, 170, SR], ['Aru', 130]]);
+    eq('Mika cards: when the 30 s run out her card goes to the back before the next cast, and the next card drops in', [r[1].expired.map(x => [D[x.who].name, x.at]), hand(r[1]), r[1].queue.map(i => D[i].name)], [[[MK, 140]], ['Kisaki', 'Kokona', 'Seia'], ['Maki', MK, 'Aru']]);
+    const note = E.cardsNote(r[1]); eq('Mika cards: the note says so, as an ordinary (not warning) line', [note[0], /passive ran out at 2:20/.test(note[1])], [false, true]); }
+  { const t = team(six); t.startOrder = six.slice(0, 5).map(id); const a = cast(t, MK, 170); a.form = SR; const b = cast(t, 'Aru', 139.8);
+    eq('Mika cards: the card drawn when the passive ends is not there for a moment (the draw delay)', [E.drawnAt(t, id('Kisaki'), 139.8, b), E.drawnAt(t, mk, 139.8, b)], [140, null]); } }
+
+// ---- Copy team / Paste team ----
+{ const a = team(['Maki', 'Mika']); a.name = 'Binah'; a.startOrder = [id('Mika'), id('Maki')]; a.set.ue[id('Maki')] = 50; a.notes = 'hi';
+  const c1 = cast(a, 'Mika', 170); c1.imgs = ['p1']; cast(a, 'Maki', 160).tag = 'two';
+  const clip = E.teamClip(a, { p1: 'data:image/png;base64,AA', other: 'data:image/png;base64,BB' }), r = E.readTeamClip(clip);
+  eq('copy team: everything about the team travels, and only the pictures it uses', [r.team, Object.keys(r.images)], [a, ['p1']]);
+  eq('paste team: text that is not a copied team is refused', ['', 'Maki UE50', '{"teams":[]}', JSON.stringify({ kind: 'ba-timeline-team', team: { roster: [1], casts: [] } })].map(x => E.readTeamClip(x)), [null, null, null, null]);
+  const file = { team: 0, teams: [{ name: 'Binah', roster: [], casts: [] }] };
+  const p1 = E.opPasteTeam(file, r.team), p2 = E.opPasteTeam(file, r.team);
+  eq('paste team: added as a new team and opened, a taken name gets a number', [file.teams.map(t => t.name), file.team, p1.custom], [['Binah', 'Binah (2)', 'Binah (3)'], 2, true]);
+  p2.casts[0].t = 1; eq('paste team: a copy, not the same objects', [p1.casts[0].t, r.team.casts[0].t], [170, 170]);
+  const fresh = { team: 0, teams: [{ name: 'Team 1', blank: true, roster: [], casts: [] }] }; E.opPasteTeam(fresh, r.team);
+  eq('paste team: the empty team of a New file is replaced', fresh.teams.map(t => t.name), ['Binah']);
+  const used = { team: 0, teams: [{ name: 'Team 1', blank: true, roster: [id('Maki')], casts: [] }] }; E.opPasteTeam(used, r.team);
+  eq('paste team: ... but not once it has students in it', used.teams.map(t => t.name), ['Team 1', 'Binah']); }
 
 // ---- The Swap box text: short lines ----
 { const full = { casts: 5, targets: 10, costA: 6, costB: 4, costs: 0, forms: 0, acts: 0, slot: 4 };

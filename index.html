@@ -334,7 +334,7 @@ header .btn,header select{padding:4px 12px}
     <div class="rotbox" id="rotbox"><table id="rot"></table></div>
   </div>
   <div class="card" id="teamcard"><h2>Team</h2>
-    <div class="row" style="margin-bottom:12px"><label>Name <input type="text" id="tname" style="width:220px"></label><button class="btn" id="delteam">Delete team</button><button class="btn" id="copyteam" title="Copy the team as text (Strikers, Specials, UE levels and the starting skills, in the order shown here) to paste elsewhere">Copy team as text</button>
+    <div class="row" style="margin-bottom:12px"><label>Name <input type="text" id="tname" style="width:220px"></label><button class="btn" id="delteam">Delete team</button><button class="btn" id="copyteam" title="Copy the team as text (Strikers, Specials, UE levels and the starting skills, in the order shown here) to paste elsewhere">Copy team as text</button><button class="btn" id="copyfull" title="Copy the whole team (students, levels, starting skills, rotation, boss, notes and reference images) so you can add it to another file with Paste team">Copy team</button><button class="btn" id="pasteteam" title="Add the team you copied with Copy team to this file">Paste team</button>
       <small style="color:var(--dim)">Drag a card onto another in the same row to reorder.</small></div>
     <div class="rowhead"><b>Strikers <span id="nstr"></span></b><select id="addstr"></select><button class="btn" id="addstrbtn">Add</button></div>
     <div class="roster" id="rosterStr"></div>
@@ -616,10 +616,15 @@ function drawLog(t, c){
   if(s0){
     const st = {hand: s0.hand.map(x => ({...x})), queue: s0.queue.slice(), gauge: {...s0.gauge}}; log = [];
     t.casts.filter(o => !(skip && skip.has(o))).sort((a, b) => b.t - a.t).forEach(o => {
-      const r = cardStep(st, o, isCopy(o), INPLACE[o.who] ? formIdx(t, o) : undefined); if(r.mode === 'missing' || r.slot < 0) return;
+      const r = cardStep(st, o, isCopy(o), cardForm(t, o));
+      (r.expired || []).forEach(x => { log.push({t: x.at, id: x.who, kind: 'press'}); log.push({t: x.at, id: r.handAfterExpiry[x.slot], kind: 'draw'}); });
+      if(r.mode === 'missing' || r.slot < 0) return;
       if(r.mode === 'real') log.push({t: o.t, id: o.who, kind: 'press'});
       const nc = st.hand[r.slot]; if(nc && !nc.copy) log.push({t: o.t, id: nc.id, kind: 'draw'});
     });
+    // a passive that runs out after the last of these casts still moves its card (the cast being placed may come later than that)
+    expirePassives(st, -1e9).forEach(x => { log.push({t: x.at, id: x.who, kind: 'press'}); log.push({t: x.at, id: st.hand[x.slot].id, kind: 'draw'}); });
+    log.sort((a, b) => b.t - a.t);
   }
   box.set(mk, {key, log}); return log;
 }
@@ -647,8 +652,9 @@ function whoOptions(t, c){
 //     From the skill text, confirmed in game by the player (2026-11-30); her later casts (form 0) say nothing about a redraw and go to the back like any card.
 const INPLACE = {10111: [null], 10134: [1], 10086: [null, 0, 1], 20060: [null]};
 // Redraw students nobody has recorded yet (their redraw depends on a gauge or a stance the tool does not follow): their casts get a warning line under the cards and the cards after them may be wrong.
-// Toki, Hiyori (Swimsuit), Mika (Swimsuit), Shun (Swimsuit). A test checks COPYERS + INPLACE + GAUGE + REDRAWERS against every skill text that says "redraw".
-const REDRAWERS = new Set([10062, 10102, 10122, 10143]);
+// Toki, Hiyori (Swimsuit), Shun (Swimsuit). A test checks COPYERS + INPLACE + GAUGE + PASSIVE_EX + REDRAWERS against every skill text that says "redraw".
+// (Mika (Swimsuit) is followed through her passive, see PASSIVE_EX.)
+const REDRAWERS = new Set([10062, 10102, 10143]);
 // Hanako (Swimsuit), SchaleDB's skill texts: "Filling Up" charges her water gauge by 40% whenever an ally other than her uses an EX skill (it holds 2 full charges, 200%); her EX "Wet All Over",
 // with at least one full charge in the gauge, consumes it and "immediately redraws the EX Skill", so with a full gauge she can be cast again and again. gain/cap/use are percents of the gauge.
 // From the text and the Kurokage guide video (see cardStep1 for the copy rule). Assumed: the gauge starts empty, Rio's EX and the copies she hands out count as an ally's EX, a copy of her EX does not charge it.
@@ -662,8 +668,22 @@ function startCards(t){
 }
 // Play cast c on st = {hand: [{id, copy}], queue: [ids], gauge: {id: percent}} (changed in place). copy: 0 for a real card, the copied student's id (-1 = none picked) for Rio's copy. Returns what happened.
 // A cast that can be played (not 'missing') charges the water gauge of every gauge student in the team except the caster: Rio's EX and the copies she hands out count as an ally's EX too.
+// The students whose cards depend on which EX the cast is (formIdx) need it passed in.
+const cardForm = (t, c) => INPLACE[c.who] || PASSIVE_EX[c.who] ? formIdx(t, c) : undefined;
+// A passive that has run out by time `at` sends its owner's card (if it is in the hand) to the bottom of the deck; the next card drops into the slot. Returns [{who, at, slot}] for those.
+function expirePassives(st, at){
+  const out = [];
+  Object.entries(st.passive || {}).forEach(([id, end]) => { id = +id; if(!(at <= end + 1e-9)) return; delete st.passive[id];
+    const k = st.hand.findIndex(s => s.id === id && !s.copy); if(k < 0) return;
+    st.queue.push(id); st.hand[k] = {id: st.queue.shift(), copy: 0}; out.push({who: id, at: end, slot: k}); });
+  return out;
+}
 function cardStep(st, c, asCopy, form){
+  const expired = expirePassives(st, c.t), after = expired.length ? st.hand.map(s => s.id) : null;
   const g = st.gauge, r = cardStep1(st, c, asCopy, form);
+  const P = PASSIVE_EX[c.who];
+  if(P && r.mode === 'real'){ st.passive = st.passive || {}; if(form === P.open) st.passive[c.who] = c.t - P.ms/1000; else if(form === P.close) delete st.passive[c.who]; }
+  if(expired.length){ r.expired = expired; r.handAfterExpiry = after; }
   if(g && r.mode !== 'missing') Object.keys(g).forEach(id => { if(+id !== c.who) g[id] = Math.min(GAUGE[id].cap, g[id] + GAUGE[id].gain); });
   return r;
 }
@@ -677,6 +697,8 @@ function cardStep1(st, c, asCopy, form){   // form: which EX the cast is (formId
   else if(real >= 0){ k = real; mode = 'real'; }
   else { const i = q.indexOf(me); if(i >= 0){ q.splice(i, 1); q.push(me); } return {mode: 'missing', slot: -1, want: 'real', copyInHand: cp >= 0}; }   // not in hand here: the plan cannot be played; the hand stays as it is
   if(mode === 'real' && COPYERS.has(me)){ hand[k] = {id: me, copy: c.target || -1}; return {mode, slot: k, made: true, target: c.target || 0}; }
+  const P = PASSIVE_EX[me];
+  if(mode === 'real' && P && (form === P.open || (form === P.shot && st.passive && st.passive[me] !== undefined))){ hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true}; }
   if(mode === 'real' && INPLACE[me] && INPLACE[me].includes(form === undefined ? null : form)){ hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true}; }   // redrawn at once: same slot, the queue does not move
   const G = mode === 'real' ? GAUGE[me] : null, had = G && st.gauge ? st.gauge[me] || 0 : null;   // a gauge student's own (real) card: a full charge in the gauge is used up and the card comes straight back
   if(had !== null && had >= G.use){ st.gauge[me] = had - G.use; hand[k] = {id: me, copy: 0, again: true}; return {mode, slot: k, made: false, again: true, gaugeUse: {had, left: had - G.use, used: true}}; }
@@ -693,7 +715,7 @@ function cardStep1(st, c, asCopy, form){   // form: which EX the cast is (formId
 function cardStrips(t){
   const s0 = startCards(t); if(!s0) return null;
   const st = {hand: s0.hand.map(s => ({...s})), queue: s0.queue.slice(), gauge: {...s0.gauge}}, casts = new Map();
-  [...t.casts.keys()].sort((a, b) => t.casts[b].t - t.casts[a].t).forEach(i => { const c = t.casts[i], r = cardStep(st, c, isCopy(c), INPLACE[c.who] ? formIdx(t, c) : undefined);
+  [...t.casts.keys()].sort((a, b) => t.casts[b].t - t.casts[a].t).forEach(i => { const c = t.casts[i], r = cardStep(st, c, isCopy(c), cardForm(t, c));
     casts.set(c, {...r, who: c.who, hand: st.hand.map(s => ({...s})), queue: st.queue.slice(), gauge: {...st.gauge}, redraws: REDRAWERS.has(c.who)}); });
   return {start: s0, casts};
 }
@@ -713,6 +735,11 @@ function cardsHtml(st, r){   // r: what the cast did (null for the opening hand)
 }
 // A short line beside the strip for the casts that do something other than "the next card drops into the slot"; [warn?, text], null for an ordinary press.
 function cardsNote(r){
+  const note = castNote(r), ran = (r.expired || []).map(x => `${SCHALE[x.who].name}'s passive ran out at ${fmt2(x.at)}: her card went to the bottom of the deck before this cast.`);
+  if(!ran.length) return note;
+  return [!!(note && note[0]), ran.concat(note ? [note[1]] : []).join(' ')];
+}
+function castNote(r){
   const nm = id => SCHALE[id].name, who = nm(r.who);
   if(r.mode === 'missing') return [true, r.want === 'copy' ? `No copy of ${who}'s card is in the hand here (Rio has not copied it, or the copy is used up), so this cast cannot be played as planned. The hand is shown as it was before it.`
     : r.copyInHand ? `${who}'s own card is not in the hand here, only Rio's copy of it: pick "${who} (Copy)" in the Student box if that is the cast you mean.`
@@ -982,7 +1009,9 @@ const exLv = (t, id) => (((tset(t).lv || {})[id] || {}).ex) || LVDEF.ex;
 const atLevel = (arr, lv) => arr[Math.min(lv, arr.length) - 1];
 // Which EX the cast is: null = the normal EX, 0.. = SCHALE[id].forms[n]
 // Aris (Armed)'s main EX only picks which of her two other EX skills goes off: it is never cast itself, so one of those two is always in use.
-const SWITCHERS = new Set([10134]);   // Aris (Armed): checked by hand. (Mika Swimsuit's description reads the same, but her main EX is a real cast with its own cost.)
+// Mika (Swimsuit)'s main EX reads the same ("a different EX Skill depending on what is targeted"): with no form picked she fires Night's Falling Star (the attack, same cost 4).
+const SWITCH_DEF = {10134: 0, 10122: 2};
+const SWITCHERS = new Set(Object.keys(SWITCH_DEF).map(Number));
 const switcher = id => SWITCHERS.has(+id) && !!(SCHALE[id] && SCHALE[id].forms && SCHALE[id].forms.length);
 // Which EX a student with a timed mark casts: her normal EX starts the mark; every cast inside it is the follow-up (the card cannot be anything else while she is marked), the first one after it ends is the normal EX again.
 // A form picked by hand in the table always wins (a normal EX picked by hand starts a mark of its own).
@@ -998,14 +1027,33 @@ function markForm(t, c, list){
 function formIdx(t, c, list = t.casts){
   if(c.form !== undefined && !(c.form === null && switcher(c.who))) return c.form;
   if(MARKS[c.who]) return markForm(t, c, list);
-  const q = SEQ[c.who]; if(!q) return switcher(c.who) ? 0 : null;
+  const q = SEQ[c.who]; if(!q) return switcher(c.who) ? SWITCH_DEF[c.who] : null;
   const at = c.t;   // (a copy follows the card it copies; copies do not move the card's own sequence on)
   let n = 0; list.forEach(x => { if(x !== c && x.who === c.who && !isCopy(x) && (x.t > at || (x.t === at && !isCopy(c) && list.indexOf(x) < list.indexOf(c)))) n++; });
   const head = q.head || []; return n < head.length ? head[n] : q.cycle[(n - head.length) % q.cycle.length];
 }
+// Mika (Swimsuit)'s passive (SchaleDB's skill texts). Silent Resolve starts it for 30 s and comes straight back into its slot. While it lasts Night's Falling Star comes straight back too, but costs more
+// the more it has been used in that passive: 1st-2nd use 4, 3rd-4th 6, 5th onwards 10. Relax a Little ends it. When it ends (Relax, or the 30 s) her card goes to the bottom of the deck and the cost is back to 4.
+// Guess (unrecorded): the 30 s run from the moment of the cast. A copy of her card (Rio) neither uses nor moves the passive.
+const PASSIVE_EX = {10122: {open: 0, close: 1, shot: 2, ms: 30000, costs: [4, 4, 6, 6, 10]}};
+function passiveAt(t, c, list = t.casts){   // her passive as cast c goes off: {inside, uses: Night's Falling Stars already fired in it}
+  const P = PASSIVE_EX[c.who], all = list.includes(c) ? list : [...list, c]; let end = null, uses = 0;
+  const mine = all.filter(x => x === c || (x.who === c.who && !isCopy(x))).sort((a, b) => b.t - a.t || all.indexOf(a) - all.indexOf(b));
+  for(const x of mine){
+    if(end !== null && x.t <= end + 1e-9){ end = null; uses = 0; }   // the 30 s ran out (the clock counts down)
+    if(x === c) break;
+    const f = formIdx(t, x, list);
+    if(f === P.open){ if(end === null) uses = 0; end = x.t - P.ms/1000; }
+    else if(f === P.close){ end = null; uses = 0; }
+    else if(f === P.shot && end !== null) uses++;
+  }
+  return {inside: end !== null, uses};
+}
 function ownSpend(t, c, list, raw){   // raw: the card's own price, without the copy's -1;   the skill's own price: its form, at the student's EX level (Rio's copy: the original's base cost minus 1, at least 0; reductions then work on that)
   const d = SCHALE[c.who], f = formIdx(t, c, list), lv = exLv(t, c.who);
-  const sp = f != null && d.forms && d.forms[f] && d.forms[f].costs ? atLevel(d.forms[f].costs, lv) : d.costs ? atLevel(d.costs, lv) : d.cost;
+  let sp = f != null && d.forms && d.forms[f] && d.forms[f].costs ? atLevel(d.forms[f].costs, lv) : d.costs ? atLevel(d.costs, lv) : d.cost;
+  const P = PASSIVE_EX[c.who];
+  if(P && f === P.shot && !isCopy(c)){ const s = passiveAt(t, c, list); if(s.inside) sp = P.costs[Math.min(s.uses, P.costs.length - 1)]; }
   return isCopy(c) && !raw ? Math.max(0, sp - 1) : sp;
 }
 // Ibuki (Swimsuit)'s EX "Ibuki's Friend" designates up to two allied Strikers as her Friends the first time it is used (the card then becomes "Which One Should I Pick?" for the rest of the battle),
@@ -1404,6 +1452,25 @@ function swapPlan(t, oldId, newId){
   const mine = t.casts.filter(c => c.who === oldId), costA = baseCost(t, oldId), costB = baseCost(t, newId);
   return {casts: mine.length, costA, costB, costs: costA === costB ? 0 : mine.filter(c => c.cost != null).length, forms: mine.filter(c => c.form != null).length,
     acts: (t.acts || []).filter(x => x.who === oldId).length, slot: (t.startOrder || []).indexOf(oldId), targets: t.casts.filter(c => c.target === oldId || c.target2 === oldId).length};
+}
+// Copy team / Paste team: one whole team as text on the clipboard, to add to another file (students and their levels, stars and UE, starting skills, rotation, boss, notes and the reference images its rows use).
+const TEAMCLIP = 'ba-timeline-team';
+function teamClip(t, images){
+  const use = {}; t.casts.forEach(c => (c.imgs || []).forEach(id => { if(images[id]) use[id] = images[id]; }));
+  return JSON.stringify({kind: TEAMCLIP, v: 1, team: t, images: use});
+}
+function readTeamClip(text){   // {team, images}, or null when the text is not a copied team (or names a student this page does not know)
+  let d; try { d = JSON.parse(text); } catch(e){ return null; }
+  const t = d && d.kind === TEAMCLIP && d.team;
+  if(!t || !Array.isArray(t.roster) || !Array.isArray(t.casts) || t.roster.some(id => !SCHALE[id]) || t.casts.some(c => !c || !SCHALE[c.who])) return null;
+  return {team: t, images: d.images || {}};
+}
+function opPasteTeam(st, pasted){   // add it to the file st and open it; an untouched empty team (a New file's) is replaced; a name already in the file gets " (2)"
+  const t = JSON.parse(JSON.stringify(pasted)); delete t.blank; t.custom = true;
+  if(st.teams.length === 1 && st.teams[0].blank && !st.teams[0].roster.length && !st.teams[0].casts.length) st.teams = [];
+  const names = new Set(st.teams.map(x => x.name)), base = t.name || 'Team'; let name = base;
+  for(let n = 2; names.has(name); n++) name = base + ' (' + n + ')';
+  t.name = name; st.teams.push(t); st.team = st.teams.length - 1; return t;
 }
 // What the Swap box says, as short lines (a plain string or {text, warn, dim}): what moves, the one thing to watch, what is cleared.
 function swapSummary(p, A, B){
@@ -2269,15 +2336,27 @@ function addCast(who){
   const box = $('#rotbox'); box.scrollTop = box.scrollHeight;     // show the new row
 }
 $('#delteam').onclick = async ()=>{ if(state.teams.length<2){ tell('Keep at least one team.'); return; } if(await ask('Delete team "'+team().name+'"?', {title: 'Delete team', ok: 'Delete', danger: true})){state.teams.splice(state.team,1);state.team=0;save();render();} };
-$('#copyteam').onclick = async () => {
-  const text = teamText(team());
-  try { await navigator.clipboard.writeText(text); }
+// Put text on the clipboard; false when the browser refuses.
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); return true; }
   catch(e){   // no clipboard permission (or an insecure page): the old way through a hidden text box
     const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.append(ta); ta.select();
-    let ok = false; try { ok = document.execCommand('copy'); } catch(e2){} ta.remove();
-    if(!ok){ flash('Could not copy to the clipboard'); return; }
+    let ok = false; try { ok = document.execCommand('copy'); } catch(e2){} ta.remove(); return ok;
   }
-  flash('Copied the team as text');
+}
+const copied = async (text, msg) => flash(await copyText(text) ? msg : 'Could not copy to the clipboard');
+$('#copyteam').onclick = () => copied(teamText(team()), 'Copied the team as text');
+$('#copyfull').onclick = () => copied(teamClip(team(), IMGS), 'Copied "' + team().name + '": open the other file and press Paste team');
+function pasteTeam(text){
+  const r = readTeamClip(text);
+  if(!r){ tell('The clipboard does not hold a copied team. Press Copy team first.', 'Nothing to paste'); return false; }
+  adoptImages(r.images); const t = opPasteTeam(state, r.team); save(); render(); flash('Pasted "' + t.name + '"'); return true;
+}
+$('#pasteteam').onclick = async () => {
+  let text = null; try { text = await navigator.clipboard.readText(); } catch(e){}
+  if(text !== null){ pasteTeam(text); return; }
+  const box = document.createElement('textarea'); box.rows = 6; box.style.width = '100%'; box.placeholder = 'Press Ctrl+V here';   // the browser would not let the page read the clipboard
+  dialog('Paste team', box, 'Add team', () => { pasteTeam(box.value); }); box.focus();
 };
 $('#reset').onclick = async ()=>{ if(await ask('Discard all teams on screen and reload the bundled rotations?\n\nYour saved file is NOT changed. Ctrl+Z brings the teams back until you reload the page, and the next Save will ask where to save instead of reusing the old file.', {title: 'Reload the bundled rotations', ok: 'Discard and reload', danger: true})){ state = fresh(); if(typeof forgetFile === 'function') forgetFile(); save(); render(); } };
 // Our own message boxes in place of the browser's confirm() / alert(): the same look as the other dialogs, in the middle of the screen.
