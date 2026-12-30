@@ -248,6 +248,12 @@ td input[type=text]{width:92px}
 #rot tr.hascards td{padding-bottom:1px}
 #rot tr.cardsrow td{padding:2px 8px 8px 30px;background:#212d40;border-bottom:1px solid var(--line)}
 #rot tr.cardsrow small.cl{color:var(--dim);margin-right:8px}#rot tr.cardsrow small.cn{color:var(--dim);margin-left:10px}#rot tr.cardsrow small.cn.warn{color:var(--warn)}#rot tr.cardsrow small.cg{color:#8fd3ff;margin-left:10px}
+#rot tr.gaprow td{padding:0;background:var(--bg);border-top:2px solid var(--accent);border-bottom:2px solid var(--accent)}
+#rot .gapbox{position:relative;display:flex;align-items:center}
+#rot .gapbox input{width:100%;min-width:0;box-sizing:border-box;padding:0 48px;background:none;border:0;text-align:center;font-weight:800;letter-spacing:.04em;color:var(--text)}
+#rot .gapbox input::placeholder{color:transparent}#rot .gapbox:hover input::placeholder,#rot .gapbox input:focus::placeholder{color:var(--dim)}
+#rot .gapx{position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:0 7px;font-size:12px;line-height:1.6;opacity:0}#rot .gapbox:hover .gapx,#rot .gapx:focus{opacity:1}
+#rot .gapgrip{position:absolute;left:0;right:0;bottom:-3px;height:8px;cursor:ns-resize}#rot .gapgrip:hover{background:var(--accent);opacity:.45}
 #rot tr.hl td{background:#2f5a9a}
 #rot tr.hl td:first-child{box-shadow:inset 4px 0 0 #ffd54a}
 .addbar{margin-bottom:8px;gap:6px;align-items:center}
@@ -1441,7 +1447,15 @@ function opSetWho(t, i, who){   // who: a student id, or "copy:<id>" for Rio's c
   c.who = m ? +m[1] : +who; if(m) c.copy = true; else if(was) c.copy = false; else delete c.copy;   // (false: the real card, even if the Note still says copy)
   delete c.cost; delete c.form;   // an EX-cost override belongs to the student it was set for
 }
-function opRemove(t, i){ t.casts.splice(i, 1); }
+// Spaces in the Rotation table: a band under a row, with a label of your own, to find your place at a glance. It is only for the eyes: cast.gap = {h: height in px, text} belongs to the row above it and changes no timing.
+const GAPH = 36, gapHeight = h => Math.max(22, Math.min(200, Math.round(+h) || GAPH));
+const gapFont = h => Math.max(13, Math.min(34, Math.round(h * 0.42)));   // the label grows with the space
+function opAddGap(t, i){ t.casts[i].gap = {h: GAPH, text: ''}; }
+function keepGaps(t, doomed){   // before rows are removed: a space under one of them moves up to the row before, so it stays where it was
+  let prev = null;
+  rowOrder(t).forEach(c => { if(!doomed(c)){ prev = c; return; } if(c.gap && prev && !prev.gap) prev.gap = c.gap; });
+}
+function opRemove(t, i){ const gone = t.casts[i]; keepGaps(t, c => c === gone); t.casts.splice(i, 1); }
 // "Swap" on a student's card: another student of the same row (Striker for Striker, Special for Special) takes the old one's place without losing it. The new student sits where the old one sat in the
 // team and in the starting skills, and every cast, Target and zone list that named the old student names the new one, with the same times, ties, locks and notes (nothing is re-timed). What belongs to the
 // old student alone stays behind: a form chosen on a cast, a typed cost (kept when the two EX cost the same: it is then most likely a cut such as Mari's, which is the slot's and not the student's), the
@@ -1471,6 +1485,11 @@ function opPasteTeam(st, pasted){   // add it to the file st and open it; an unt
   const names = new Set(st.teams.map(x => x.name)), base = t.name || 'Team'; let name = base;
   for(let n = 2; names.has(name); n++) name = base + ' (' + n + ')';
   t.name = name; st.teams.push(t); st.team = st.teams.length - 1; return t;
+}
+function gapRowHtml(g, i, cols){
+  const h = gapHeight(g.h), text = String(g.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  return `<tr class="gaprow"><td colspan="${cols}"><div class="gapbox" style="height:${h}px"><input type="text" size="1" data-gt="${i}" value="${text}" placeholder="Label" style="font-size:${gapFont(h)}px">`
+    + `<button class="btn gapx" data-gx="${i}" title="Remove this space">&#10005;</button><div class="gapgrip" data-gs="${i}" title="Drag to make the space taller or shorter"></div></div></td></tr>`;
 }
 // What the Swap box says, as short lines (a plain string or {text, warn, dim}): what moves, the one thing to watch, what is cleared.
 function swapSummary(p, A, B){
@@ -1514,6 +1533,7 @@ function opInsert(t, row, where){
     if(nxt && n.t <= nxt.t + 1e-9) n.t = +((row.t + nxt.t)/2).toFixed(3);   // the row below is closer than 0.01 s: the new row goes in the middle, never below that row
     while(n.t > 0 && taken(n.t) && (!nxt || n.t - 0.01 > nxt.t)) n.t = +(n.t - 0.01).toFixed(3);
     t.casts.forEach(c => { if(c.after === cid(row) && !c.lock) c.after = cid(n); });   // what followed the row now follows the new cast
+    if(row.gap){ n.gap = row.gap; delete row.gap; }   // a space under the row stays under the last row of its group
     cid(n); follow(sorted.slice(k + 1), n);
   } else {
     const prev = sorted[k - 1], hi = prev ? prev.t : TOTAL;
@@ -1810,7 +1830,7 @@ ${note}`});
   document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{
     const id = +b.dataset.rm, n = t.casts.filter(c=>c.who===id).length;
     if(n && !await ask(SCHALE[id].name+' has '+n+' cast(s) in the rotation. Remove the student and those casts?', {title: 'Remove ' + SCHALE[id].name, ok: 'Remove', danger: true})) return;
-    t.roster = t.roster.filter(x=>x!==id); t.casts = t.casts.filter(c=>c.who!==id); if(t.acts) t.acts = t.acts.filter(a=>a.who!==id); forgetTarget(t, id); save(); render(); });
+    t.roster = t.roster.filter(x=>x!==id); keepGaps(t, c=>c.who===id); t.casts = t.casts.filter(c=>c.who!==id); if(t.acts) t.acts = t.acts.filter(a=>a.who!==id); forgetTarget(t, id); save(); render(); });
   document.querySelectorAll('[data-swap]').forEach(sel => sel.onchange = async () => {
     const oldId = +sel.dataset.swap, newId = +sel.value; sel.value = ''; if(!newId) return;
     const p = swapPlan(t, oldId, newId); if(!p){ tell('The new student must be in the same row and not already in the team.', 'That swap is not possible'); return; }
@@ -1862,6 +1882,7 @@ ${note}`});
       act: `<td style="white-space:nowrap"><button class="btn lockb ${c.lock ? 'on' : ''}" data-lock="${i}" title="${c.lock ? 'Locked: nothing on this row can change and the bar cannot be dragged. Click to unlock.' : 'Lock this row: freeze its time, cost, student and the rest, and keep the planner from moving it.'}">${c.lock ? '&#128274;' : '&#128275;'}</button> <button class="btn" data-x="${i}">✕</button></td>`};
     rt += `<tr data-row="${i}" class="${hlRow === cid(c) ? 'hl' : ''}${c.lock ? ' locked' : ''}${cardsFor && cardsFor.has(c) ? ' hascards' : ''}">${colShown.map(id => cell[id]).join('')}${cell.act}</tr>`;
     if(cardsFor && cardsFor.has(c)) rt += cardsRowHtml(cardsData.casts.get(c), colShown.length + 1, hlRow === cid(c), i);   // the cards in hand after this cast, in a row of their own under it
+    if(c.gap) rt += gapRowHtml(c.gap, i, colShown.length + 1);
   });
   const keepScroll = $('#rotbox').scrollTop;
   $('#rot').innerHTML = rt;
@@ -1876,6 +1897,17 @@ ${note}`});
   { const b = $('#lockall'), all = t.casts.length > 0 && t.casts.every(c => c.lock); b.disabled = !t.casts.length;
     b.innerHTML = all ? '&#128274; Unlock all' : '&#128275; Lock all'; b.title = all ? 'Unlock every row' : 'Lock every row so nothing on the table can change or be moved by the planner';
     b.onclick = () => { t.casts.forEach(c => { if(all) delete c.lock; else c.lock = true; }); save(); render(); }; }
+  // Spaces: type the label, drag the bottom edge to resize, ✕ removes it.
+  document.querySelectorAll('[data-gt]').forEach(el => { el.onchange = () => { t.casts[+el.dataset.gt].gap.text = el.value; save(); };   // no redraw: it would take the click that left the box with it
+    el.onkeydown = e => { if(e.key === 'Enter') el.blur(); }; });
+  document.querySelectorAll('[data-gx]').forEach(b => b.onclick = () => { delete t.casts[+b.dataset.gx].gap; save(); render(); });
+  document.querySelectorAll('[data-gs]').forEach(el => el.onmousedown = ev => {
+    if(ev.button !== 0) return; ev.preventDefault();
+    const g = t.casts[+el.dataset.gs].gap, box = el.parentElement, inp = box.querySelector('input'), y0 = ev.clientY, h0 = gapHeight(g.h); let h = h0;
+    const mv = m => { h = gapHeight(h0 + (m.clientY - y0)/UI()); box.style.height = h + 'px'; inp.style.fontSize = gapFont(h) + 'px'; };
+    const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); if(h !== h0){ g.h = h; save(); } };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+  });
   document.querySelectorAll('[data-lock]').forEach(b => b.onclick = () => { opLock(t, +b.dataset.lock); save(); render(); });
   document.querySelectorAll('[data-full]').forEach(b => b.onclick = () => { placeByCost(t, +b.dataset.full, capOf(t)); save(); render(); });   // the row goes to the moment the bar filled
   // Click a row (not one of its boxes or buttons) to mark the cast you just did; click it again to clear. Kept while you edit, not saved.
@@ -1896,6 +1928,8 @@ ${note}`});
     const row = t.casts[+tr.dataset.row]; document.getElementById('rowmenu')?.remove();
     const m = document.createElement('div'); m.id = 'rowmenu'; m.style.cssText = `left:${e.clientX}px;top:${e.clientY}px`;
     [['Add row above', 'above'], ['Add row below', 'below']].forEach(([txt, where]) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = () => { m.remove(); insertCast(row, where); }; m.append(b); });
+    { const b = document.createElement('button'); b.textContent = row.gap ? 'Remove space below' : 'Add space below'; b.onclick = () => { m.remove(); if(row.gap) delete row.gap; else opAddGap(t, t.casts.indexOf(row)); save(); render();
+        document.querySelector('[data-gt="' + t.casts.indexOf(row) + '"]')?.focus(); }; m.append(b); }
     { const b = document.createElement('button'); b.textContent = 'Add reference image…'; b.onclick = () => { m.remove(); pickImages(row); }; m.append(b); }
     document.body.append(m);
     const r = m.getBoundingClientRect(), z = UI();   // keep the menu on screen: shift it left / up when the click was near the right or bottom edge

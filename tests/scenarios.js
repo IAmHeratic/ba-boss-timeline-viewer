@@ -869,6 +869,19 @@ eq('no student offers an EX form identical to the normal one (no cost of its own
   const used = { team: 0, teams: [{ name: 'Team 1', blank: true, roster: [id('Maki')], casts: [] }] }; E.opPasteTeam(used, r.team);
   eq('paste team: ... but not once it has students in it', used.teams.map(t => t.name), ['Team 1', 'Binah']); }
 
+// ---- Spaces between rows of the Rotation table ----
+{ const a = team(['Maki', 'Mika']); const x = cast(a, 'Maki', 170), y = cast(a, 'Mika', 160), z = cast(a, 'Maki', 150);
+  const at = () => [...a.casts].sort((p, q) => q.t - p.t).map(c => c.gap ? c.gap.text : '-');
+  E.opAddGap(a, a.casts.indexOf(y)); y.gap.text = 'Phase 2';
+  eq('space: added under its row, without moving anything', [at(), a.casts.map(c => c.t)], [['-', 'Phase 2', '-'], [170, 160, 150]]);
+  const n = E.opInsert(a, y, 'below'); eq('space: a row added below goes above the space', [n.gap && n.gap.text, y.gap], ['Phase 2', undefined]);
+  E.opRemove(a, a.casts.indexOf(n)); eq('space: deleting its row moves it up to the row before', at(), ['-', 'Phase 2', '-']);
+  E.opInsert(a, z, 'above'); eq('space: a row added above the next one goes under the space', at(), ['-', 'Phase 2', '-', '-']);
+  E.keepGaps(a, c => c.who === id('Mika')); a.casts = a.casts.filter(c => c.who !== id('Mika')); eq('space: removing a student keeps the space where her row was', x.gap && x.gap.text, 'Phase 2');
+  eq('space: heights are kept within bounds', [E.gapHeight(5), E.gapHeight(999), E.gapHeight('x'), E.gapHeight(48.4)], [22, 200, 36, 48]);
+  eq('space: the label is shown as text, never as HTML', /<b>/.test(E.gapRowHtml({ h: 36, text: '"><b>x</b>' }, 0, 5)), false);
+  eq('space: it travels with Copy team', E.readTeamClip(E.teamClip(a, {})).team.casts.filter(c => c.gap).length, 1); }
+
 // ---- The Swap box text: short lines ----
 { const full = { casts: 5, targets: 10, costA: 6, costB: 4, costs: 0, forms: 0, acts: 0, slot: 4 };
   eq('swap text: moved, starting slot, cost warning, "her own" note, in that order, short names', E.swapSummary(full, 'Hoshino (Armed · Targeted Breakthrough)', 'Aris (Armed)'),

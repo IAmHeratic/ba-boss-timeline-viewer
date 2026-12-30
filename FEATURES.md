@@ -75,7 +75,19 @@ One row per EX cast, in the order they happen.
 
 - **Add cast:** press a student's button; the cast goes at the end, at the first moment the team can pay for it.
 - **New casts chain:** when ticked, each new cast is tied to the one above.
-- **Right-click a row:** Add row above, Add row below, Add reference image.
+- **Right-click a row:** Add row above, Add row below, Add space below, Add reference image.
+
+### Spaces
+
+A space is a band between rows, to find your place at a glance (for example where Phase 1 ends).
+
+- **Add:** right-click the row it should go under and pick **Add space below**.
+- **Label:** type in the space; the text is centered.
+- **Resize:** drag its bottom edge. The label grows with it.
+- **Remove:** the ✕ that shows when you point at it, or right-click the row above.
+
+It changes no timing. It stays with the row above it; a row added below that row goes above the space, and new casts
+added at the end go after it. It is saved with the team.
 
 ### Columns
 
